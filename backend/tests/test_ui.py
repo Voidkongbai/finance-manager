@@ -21,7 +21,11 @@ def test_ui_shell_assets_and_security(client):
         assert len(asset.content) > 1000
     assert client.get('/static/missing.js').status_code == 404
     assert client.get('/static/index.html').status_code == 403
-    assert client.get('/docs').status_code == 200
+    docs = client.get('/docs')
+    assert docs.status_code == 200
+    assert 'cdn.jsdelivr.net' not in docs.text
+    assert client.get('/static/apidocs/swagger-ui-bundle.js').status_code == 200
+    assert client.get('/static/apidocs/swagger-ui.css').status_code == 200
     assert client.get('/openapi.json').status_code == 200
 
 

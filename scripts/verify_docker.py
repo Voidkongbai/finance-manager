@@ -1,3 +1,4 @@
+# 历史仅后端/Token版脚本，不适用于0.2账号认证；本次不执行Docker。
 """Docker 分阶段验收，仅使用专属临时卷与合成数据；不轮询、不操作正式实例。"""
 import argparse
 import json

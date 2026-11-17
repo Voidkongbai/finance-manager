@@ -1,19 +1,108 @@
-import {reactive} from 'vue'
-import {request,identityGeneration} from '../api/client'
-import {onIdentityReset} from './auth'
-import type {Account,Balances,Category,Ledger,Statistics} from '../types'
-export const ledger=reactive({books:[] as Ledger[],id:'',accounts:[] as Account[],categories:[] as Category[],balances:null as Balances|null,stats:null as Statistics|null,loading:false,writing:false,error:''})
-let epoch=0, controller=new AbortController()
-export const ledgerEpoch=()=>epoch
-function reset(){controller.abort();controller=new AbortController();epoch++;ledger.id='';ledger.accounts=[];ledger.categories=[];ledger.balances=null;ledger.stats=null;ledger.error='';ledger.loading=false;ledger.writing=false}
-onIdentityReset(()=>{reset();ledger.books=[]})
-export const currentBook=()=>ledger.books.find(b=>b.id===ledger.id)
-export function scope(){return {id:ledger.id,epoch,identity:identityGeneration(),signal:controller.signal}}
-export function valid(c:ReturnType<typeof scope>){return c.epoch===epoch&&c.id===ledger.id&&c.identity===identityGeneration()&&!c.signal.aborted}
-export async function bookRequest<T>(suffix:string,options:Parameters<typeof request>[1]={},c=scope()):Promise<T>{const data=await request<T>(`/api/ledgers/${encodeURIComponent(c.id)}${suffix}`,{...options,signal:c.signal});if(!valid(c))throw new DOMException('账本已改变','AbortError');return data}
-export async function loadBooks(){const gen=identityGeneration();ledger.loading=true;try{const books=await request<Ledger[]>('/api/ledgers');if(gen!==identityGeneration())return;ledger.books=books;await selectBook(books[0]?.id??'')}finally{if(gen===identityGeneration())ledger.loading=false}}
-export async function selectBook(id:string){reset();ledger.id=id;if(!id)return;await refresh()}
-export async function refresh(){const c=scope();if(!c.id)return;ledger.loading=true;try{const [accounts,categories,balances,stats]=await Promise.all([bookRequest<Account[]>('/accounts',{},c),bookRequest<Category[]>('/categories',{},c),bookRequest<Balances>('/balances',{},c),bookRequest<Statistics>('/statistics',{},c)]);if(!valid(c))return;Object.assign(ledger,{accounts,categories,balances,stats})}finally{if(valid(c))ledger.loading=false}}
-export async function mutate<T>(action:(c:ReturnType<typeof scope>)=>Promise<T>){if(ledger.writing)throw new Error('正在提交，请稍候');const c=scope();ledger.writing=true;try{return await action(c)}finally{if(valid(c))ledger.writing=false}}
-export const accountName=(id:string|null)=>ledger.accounts.find(a=>a.id===id)?.name??'—'
-export const categoryName=(id:string|null)=>ledger.categories.find(a=>a.id===id)?.name??'—'
+import { reactive } from 'vue'
+import { request, identityGeneration } from '../api/client'
+import { onIdentityReset } from './auth'
+import type { Account, Balances, Category, Ledger, Statistics } from '../types'
+export const ledger = reactive({
+  books: [] as Ledger[],
+  id: '',
+  accounts: [] as Account[],
+  categories: [] as Category[],
+  balances: null as Balances | null,
+  stats: null as Statistics | null,
+  loading: false,
+  writing: false,
+  error: '',
+})
+let epoch = 0,
+  controller = new AbortController()
+export const ledgerEpoch = () => epoch
+function reset() {
+  controller.abort()
+  controller = new AbortController()
+  epoch++
+  ledger.id = ''
+  ledger.accounts = []
+  ledger.categories = []
+  ledger.balances = null
+  ledger.stats = null
+  ledger.error = ''
+  ledger.loading = false
+  ledger.writing = false
+}
+onIdentityReset(() => {
+  reset()
+  ledger.books = []
+})
+export const currentBook = () => ledger.books.find((b) => b.id === ledger.id)
+export function scope() {
+  return { id: ledger.id, epoch, identity: identityGeneration(), signal: controller.signal }
+}
+export function valid(c: ReturnType<typeof scope>) {
+  return (
+    c.epoch === epoch &&
+    c.id === ledger.id &&
+    c.identity === identityGeneration() &&
+    !c.signal.aborted
+  )
+}
+export async function bookRequest<T>(
+  suffix: string,
+  options: Parameters<typeof request>[1] = {},
+  c = scope(),
+): Promise<T> {
+  const data = await request<T>(`/api/ledgers/${encodeURIComponent(c.id)}${suffix}`, {
+    ...options,
+    signal: c.signal,
+  })
+  if (!valid(c)) throw new DOMException('账本已改变', 'AbortError')
+  return data
+}
+export async function loadBooks() {
+  const gen = identityGeneration()
+  ledger.loading = true
+  try {
+    const books = await request<Ledger[]>('/api/ledgers')
+    if (gen !== identityGeneration()) return
+    ledger.books = books
+    await selectBook(books[0]?.id ?? '')
+  } finally {
+    if (gen === identityGeneration()) ledger.loading = false
+  }
+}
+export async function selectBook(id: string) {
+  reset()
+  ledger.id = id
+  if (!id) return
+  await refresh()
+}
+export async function refresh() {
+  const c = scope()
+  if (!c.id) return
+  ledger.loading = true
+  try {
+    const [accounts, categories, balances, stats] = await Promise.all([
+      bookRequest<Account[]>('/accounts', {}, c),
+      bookRequest<Category[]>('/categories', {}, c),
+      bookRequest<Balances>('/balances', {}, c),
+      bookRequest<Statistics>('/statistics', {}, c),
+    ])
+    if (!valid(c)) return
+    Object.assign(ledger, { accounts, categories, balances, stats })
+  } finally {
+    if (valid(c)) ledger.loading = false
+  }
+}
+export async function mutate<T>(action: (c: ReturnType<typeof scope>) => Promise<T>) {
+  if (ledger.writing) throw new Error('正在提交，请稍候')
+  const c = scope()
+  ledger.writing = true
+  try {
+    return await action(c)
+  } finally {
+    if (valid(c)) ledger.writing = false
+  }
+}
+export const accountName = (id: string | null) =>
+  ledger.accounts.find((a) => a.id === id)?.name ?? '—'
+export const categoryName = (id: string | null) =>
+  ledger.categories.find((a) => a.id === id)?.name ?? '—'

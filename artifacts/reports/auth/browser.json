@@ -1,0 +1,51 @@
+{
+  "date": "2026-11-17",
+  "application": "Vue3 TypeScript Vite + FastAPI 0.2",
+  "scope": "本机18744、独立.auth-review/browser.sqlite3、仅合成用户",
+  "real_authentication": true,
+  "credential_handling": "密码随机生成，仅本机0700/0600临时文件；浏览器临时RSA公钥加密传入，未记录明文、Cookie或会话值",
+  "passed": [
+    "A真实登录、刷新自动恢复服务端会话、HttpOnly Cookie不可由document.cookie读取",
+    "B真实登录不能看到A账本，详情/账户/统计/Excel直接访问返回404；A也看不到B账本",
+    "退出后旧财务界面消失，另一个用户不保留账本UUID、文件或预览",
+    "修改密码验证旧密码并退出，旧密码401、新密码真实登录成功",
+    "离线禁用撤销现有会话，下一统计请求401，界面清空并返回登录；启用不复活旧会话",
+    "银行卡/现金/信用卡、收入支出分类与五种流水真实录入，净额1260.00、净支出40.00",
+    "Excel真实导出至新账本、预览不落库、换文件失效、显式提交后业务往返一致",
+    "真实服务保存后丢弃首次响应，同内容重试同键，仅记一次0.10，明确作废后净额恢复1260.00",
+    "浏览器localStorage/sessionStorage无认证秘密，密码输入提交后清空"
+  ],
+  "negative_statuses_expected": [
+    401,
+    404
+  ],
+  "desktop": {
+    "width": 1280,
+    "height": 720,
+    "horizontal_overflow": false
+  },
+  "narrow_layout": {
+    "width": 390,
+    "views": [
+      "概览",
+      "流水",
+      "账户",
+      "分类",
+      "Excel",
+      "个人安全"
+    ],
+    "all_scroll_width": 390,
+    "method": "相同生产构建在实际390px子视口；仅布局容器忽略about:srcdoc不支持的history URL写入，未修改生产路由",
+    "real_phone": false
+  },
+  "temporary_secret_cleanup": "已删除本次测试明文凭据及加密中转文件、测试副本credentials；仅授权.demo凭据保留",
+  "docker_executed": false,
+  "remote_deployment": false,
+  "server_stopped": true,
+  "temporary_ports_closed": [
+    18744,
+    8000,
+    5173
+  ],
+  "local_swagger_without_cdn_verified": true
+}

@@ -1,0 +1,42 @@
+{
+  "demo_path": "/Users/void/Documents/Project/finance-manager/.demo/demo.sqlite3",
+  "account": "demo",
+  "private_secret_path": "/Users/void/Documents/Project/finance-manager/.demo/credentials.json",
+  "directory_mode": "0o700",
+  "secret_mode": "0o600",
+  "books": [
+    {
+      "name": "合成演示·家庭日常",
+      "currency": "CNY",
+      "net_balance": "64120.00",
+      "account_count": 3,
+      "total": {
+        "income": "60000.00",
+        "gross_expense": "5000.00",
+        "refunds": "120.00",
+        "net_expense": "4880.00",
+        "net_income": "55120.00"
+      },
+      "months": 3,
+      "transaction_count": 12,
+      "void_count": 1
+    },
+    {
+      "name": "合成演示·学习项目",
+      "currency": "CNY",
+      "net_balance": "5640.00",
+      "account_count": 3,
+      "total": {
+        "income": "4500.00",
+        "gross_expense": "900.00",
+        "refunds": "40.00",
+        "net_expense": "860.00",
+        "net_income": "3640.00"
+      },
+      "months": 3,
+      "transaction_count": 8,
+      "void_count": 0
+    }
+  ],
+  "final_demo_clear_executed": false
+}

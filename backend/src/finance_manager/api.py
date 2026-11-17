@@ -2,15 +2,18 @@
 from contextlib import asynccontextmanager
 from datetime import date
 import hashlib
+import base64
+import re
 import os
 from pathlib import Path
 import sqlite3
 from typing import Annotated, Literal
 
-from fastapi import Depends, FastAPI, File, HTTPException, Query, UploadFile, Request
+from fastapi import Depends, FastAPI, File, HTTPException, Query, UploadFile, Request, Header
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
+from fastapi.openapi.docs import get_swagger_ui_html
 from starlette.concurrency import run_in_threadpool
 from . import security
 from .request_security import RequestSecurityMiddleware
@@ -32,7 +35,7 @@ def create_app(database_path=None, mode=None, public_origin=None):
         db.initialize(path)
         yield
 
-    async def authorize(request: Request):
+    async def authorize(request: Request, csrf_header: Annotated[str | None, Header(alias="X-CSRF-Token", description="写操作必需的会话绑定CSRF，GET可留空")] = None):
         user = await run_in_threadpool(security.authenticate, path, request, config)
         ledger_id = request.path_params.get('ledger_id')
         if ledger_id:
@@ -48,7 +51,7 @@ def create_app(database_path=None, mode=None, public_origin=None):
         finally:
             db.audit_actor.reset(actor)
 
-    app = FastAPI(title="Void 财务管理 API", version="0.2.0", lifespan=lifespan,
+    app = FastAPI(title="Void 财务管理 API", version="0.2.0", lifespan=lifespan, docs_url=None, redoc_url=None,
                   description="独立用户、私有账本；金额为十进制字符串；日期为无时区记账日。")
     app.add_middleware(BodyLimitMiddleware)
     app.add_middleware(RequestSecurityMiddleware, config=config)
@@ -65,6 +68,17 @@ def create_app(database_path=None, mode=None, public_origin=None):
         })
 
 
+    @app.get('/docs', include_in_schema=False)
+    def api_docs():
+        response = get_swagger_ui_html(openapi_url='/openapi.json', title='账与本 API 文档',
+            swagger_js_url='/static/apidocs/swagger-ui-bundle.js', swagger_css_url='/static/apidocs/swagger-ui.css',
+            swagger_favicon_url='data:,', swagger_ui_parameters={'validatorUrl':None,'persistAuthorization':False})
+        scripts = re.findall(r'<script>(.*?)</script>', response.body.decode(), flags=re.S)
+        hashes = ' '.join("'sha256-"+base64.b64encode(hashlib.sha256(script.encode()).digest()).decode()+"'" for script in scripts)
+        response.headers['Content-Security-Policy'] = "default-src 'self'; script-src 'self' "+hashes+"; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'"
+        response.headers['Cache-Control'] = 'no-store'
+        return response
+
     @app.get('/api/auth/csrf', tags=['登录'])
     def login_challenge(response: Response):
         token = security.challenge(path)
@@ -72,7 +86,7 @@ def create_app(database_path=None, mode=None, public_origin=None):
         return {'csrf_token': security.csrf(token, 'login')}
 
     @app.post('/api/auth/login', tags=['登录'])
-    def login(request: Request, response: Response, data: security.LoginIn):
+    def login(request: Request, response: Response, data: security.LoginIn, csrf_header: Annotated[str | None, Header(alias="X-CSRF-Token", description="从预登录csrf接口取得")] = None):
         token, user = security.login(path, request, config, data)
         security.set_cookie(response, config, config.cookie, token, security.SESSION_SECONDS)
         security.delete_cookie(response, config, config.challenge_cookie)

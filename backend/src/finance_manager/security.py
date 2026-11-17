@@ -27,7 +27,7 @@ DUMMY_HASH = HASHER.hash(secrets.token_urlsafe(32))
 
 
 class LoginIn(Input):
-    username: str = Field(min_length=1, max_length=64)
+    username: str = Field(pattern=r'^[A-Za-z0-9][A-Za-z0-9_.-]{2,63}$')
     password: SecretStr = Field(min_length=1, max_length=128)
 
 
@@ -128,7 +128,7 @@ def claim_ledger(path, ledger_id, name):
         c.execute('UPDATE ledgers SET owner_user_id=? WHERE id=? AND owner_user_id IS NULL', (owner['id'], ledger_id))
         event(c, owner['id'], 'ledger.claim.offline')
         c.execute('INSERT INTO audit_events(ledger_id,entity_id,action,detail,created_at,actor_user_id) VALUES(?,?,?,?,?,?)',
-                  (ledger_id, ledger_id, 'ledger.claim.offline', '{}', db.now(), owner['id']))
+                  (ledger_id, ledger_id, 'ledger.claim.offline', '{"source":"offline-admin","assigned_owner_user_id":"'+owner['id']+'"}', db.now(), None))
 
 
 @dataclass(frozen=True)

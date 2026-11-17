@@ -1,25 +1,30 @@
-"""按公开交付清单打包，排除凭据、数据库、环境与构建缓存。"""
-import hashlib
-import json
+"""公开清单打包：源码、精确锁、文档、合成测试证据及发行包；永不打包运行数据。"""
+import hashlib,json
 from pathlib import Path
 import zipfile
-
-root = Path(__file__).resolve().parent.parent
-names = ['.dockerignore', '.env.example', '.gitignore', 'Dockerfile', 'compose.yaml',
-         'pyproject.toml', 'MANIFEST.in', 'README.md', 'REQUIREMENTS.md',
-         'requirements.lock', 'requirements-test.lock', 'test-results.xml',
-         'review-test-results.xml', 'smoke-validation.json', 'docker-review-results.json',
-         'UI_REQUIREMENTS.md', 'ui-test-results.xml', 'ui-review-test-results.xml', 'ui-browser-results.json', 'ui-smoke-validation.json']
-for folder, patterns in {'finance_manager': ['*.py', 'static/*.html', 'static/*.css', 'static/*.js'], 'tests': ['*.py'], 'scripts': ['*.py', '*.js'],
-                         'docs': ['*.md', '*.json', '*.sql', 'screenshots/*.png'], 'examples': ['*.xlsx'],
-                         'dist': ['*.whl', '*.tar.gz']}.items():
-    for pattern in patterns:
-        names.extend(str(path.relative_to(root)) for path in (root / folder).glob(pattern))
-paths = sorted({name for name in names if (root / name).is_file()})
-manifest = {name: hashlib.sha256((root / name).read_bytes()).hexdigest() for name in paths}
-(root / 'DELIVERY-MANIFEST.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + '\n')
-output = root / 'finance-manager-delivery.zip'
-with zipfile.ZipFile(output, 'w', zipfile.ZIP_DEFLATED) as archive:
-    for name in [*paths, 'DELIVERY-MANIFEST.json']:
-        archive.write(root / name, 'finance-manager/' + name)
-print(json.dumps({'archive': str(output), 'files': len(paths) + 1, 'bytes': output.stat().st_size}, ensure_ascii=False))
+ROOT=Path(__file__).resolve().parent.parent
+patterns={
+ 'backend':['pyproject.toml','MANIFEST.in','requirements*.lock','src/finance_manager/*.py','src/finance_manager/static/index.html','src/finance_manager/static/assets/*','src/finance_manager/static/apidocs/*','tests/*.py'],
+ 'frontend':['package.json','package-lock.json','.prettierrc.json','tsconfig.json','vite.config.ts','index.html','src/**/*.ts','src/**/*.vue','src/**/*.css','tests/*.ts'],
+ 'scripts':['*.py','*.js','*.sh'],
+ 'deploy':['Dockerfile','Dockerfile.dockerignore','.dockerignore','.env.example','compose.yaml'],
+ 'docs':['**/*.md','**/*.sql','**/*.json','screenshots/*.png'],
+ 'examples':['*.xlsx'],
+ 'artifacts/reports':['**/*.json','**/*.xml'],
+ 'artifacts/releases':['*.whl','*.tar.gz'],
+}
+paths=[ROOT/'README.md',ROOT/'.gitignore']
+for folder,globs in patterns.items():
+ for pattern in globs:paths.extend((ROOT/folder).glob(pattern))
+paths=sorted({p for p in paths if p.is_file() and p.name!='delivery-manifest.json' and not any(part in ('node_modules','__pycache__','.demo','runtime','.auth-review') for part in p.relative_to(ROOT).parts)})
+for p in paths:
+ name=str(p.relative_to(ROOT))
+ if p.suffix in ('.sqlite','.sqlite3','.db','.key','.pem') or 'credentials' in p.name or p.name=='.env':raise RuntimeError('公开清单包含敏感类型，停止打包')
+manifest={str(p.relative_to(ROOT)):hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
+report=ROOT/'artifacts/reports/auth/delivery-manifest.json';report.parent.mkdir(parents=True,exist_ok=True)
+report.write_text(json.dumps(manifest,ensure_ascii=False,indent=2)+'\n')
+output=ROOT/'artifacts/releases/finance-manager-0.2.0.zip';output.parent.mkdir(parents=True,exist_ok=True)
+with zipfile.ZipFile(output,'w',zipfile.ZIP_DEFLATED) as archive:
+ for p in paths:archive.write(p,'finance-manager/'+str(p.relative_to(ROOT)))
+ archive.write(report,'finance-manager/artifacts/reports/auth/delivery-manifest.json')
+print(json.dumps({'archive':str(output),'files':len(paths)+1,'bytes':output.stat().st_size},ensure_ascii=False))

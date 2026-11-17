@@ -1,17 +1,95 @@
 export type Money = string
-export type Kind = 'income'|'expense'|'transfer'|'repayment'|'refund'
-export type AccountType = 'cash'|'bank'|'credit'|'other'
-export interface User {id:string; username:string; expires_at:number}
-export interface Session {user:User; csrf_token:string}
-export interface Ledger {id:string; name:string; currency:string; owner_user_id:string}
-export interface Account {id:string; external_key:string; name:string; type:AccountType; opening_balance:Money}
-export interface Category {id:string; external_key:string; name:string; kind:'income'|'expense'}
-export interface Transaction {id:string; external_key:string; kind:Kind; date:string; amount:Money; source_account_id:string|null; destination_account_id:string|null; category_id:string|null; refund_of_id:string|null; memo:string; status:'active'|'void'; void_reason:string}
-export interface TransactionInput {kind:Kind; date:string; amount:Money; source_account_id?:string; destination_account_id?:string; category_id?:string; refund_of_id?:string; memo:string}
-export interface Page<T> {total:number;limit:number;offset:number;items:T[]}
-export interface Balances {net_balance:Money;items:(Account&{balance:Money})[]}
-export interface Totals {income:Money;gross_expense:Money;refunds:Money;net_expense:Money;net_income:Money}
-export interface Statistics {total:Totals;months:(Totals&{month:string})[];categories:(Totals&{category_id:string;name:string;kind:'income'|'expense'})[]}
-export interface ImportResult {dry_run:boolean;committed:boolean;counts:Record<'accounts'|'categories'|'transactions',{inserted:number;skipped:number}>}
-export const kindNames:Record<Kind,string>={income:'收入',expense:'支出',transfer:'转账',repayment:'还款',refund:'退款'}
-export const accountNames:Record<AccountType,string>={cash:'现金',bank:'银行卡',credit:'信用卡',other:'其他'}
+export type Kind = 'income' | 'expense' | 'transfer' | 'repayment' | 'refund'
+export type AccountType = 'cash' | 'bank' | 'credit' | 'other'
+export interface User {
+  id: string
+  username: string
+  expires_at: number
+}
+export interface Session {
+  user: User
+  csrf_token: string
+}
+export interface Ledger {
+  id: string
+  name: string
+  currency: string
+  owner_user_id: string
+}
+export interface Account {
+  id: string
+  external_key: string
+  name: string
+  type: AccountType
+  opening_balance: Money
+}
+export interface Category {
+  id: string
+  external_key: string
+  name: string
+  kind: 'income' | 'expense'
+}
+export interface Transaction {
+  id: string
+  external_key: string
+  kind: Kind
+  date: string
+  amount: Money
+  source_account_id: string | null
+  destination_account_id: string | null
+  category_id: string | null
+  refund_of_id: string | null
+  memo: string
+  status: 'active' | 'void'
+  void_reason: string
+}
+export interface TransactionInput {
+  kind: Kind
+  date: string
+  amount: Money
+  source_account_id?: string
+  destination_account_id?: string
+  category_id?: string
+  refund_of_id?: string
+  memo: string
+}
+export interface Page<T> {
+  total: number
+  limit: number
+  offset: number
+  items: T[]
+}
+export interface Balances {
+  net_balance: Money
+  items: (Account & { balance: Money })[]
+}
+export interface Totals {
+  income: Money
+  gross_expense: Money
+  refunds: Money
+  net_expense: Money
+  net_income: Money
+}
+export interface Statistics {
+  total: Totals
+  months: (Totals & { month: string })[]
+  categories: (Totals & { category_id: string; name: string; kind: 'income' | 'expense' })[]
+}
+export interface ImportResult {
+  dry_run: boolean
+  committed: boolean
+  counts: Record<'accounts' | 'categories' | 'transactions', { inserted: number; skipped: number }>
+}
+export const kindNames: Record<Kind, string> = {
+  income: '收入',
+  expense: '支出',
+  transfer: '转账',
+  repayment: '还款',
+  refund: '退款',
+}
+export const accountNames: Record<AccountType, string> = {
+  cash: '现金',
+  bank: '银行卡',
+  credit: '信用卡',
+  other: '其他',
+}

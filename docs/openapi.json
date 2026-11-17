@@ -2,10 +2,245 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Void 财务管理 API",
-    "description": "单管理员、多账本；金额为十进制字符串；日期为无时区记账日。",
-    "version": "0.1.0"
+    "description": "独立用户、私有账本；金额为十进制字符串；日期为无时区记账日。",
+    "version": "0.2.0"
   },
   "paths": {
+    "/api/auth/csrf": {
+      "get": {
+        "tags": [
+          "登录"
+        ],
+        "summary": "Login Challenge",
+        "operationId": "login_challenge_api_auth_csrf_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/login": {
+      "post": {
+        "tags": [
+          "登录"
+        ],
+        "summary": "Login",
+        "operationId": "login_api_auth_login_post",
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "从预登录csrf接口取得",
+              "title": "X-Csrf-Token"
+            },
+            "description": "从预登录csrf接口取得"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/session": {
+      "get": {
+        "tags": [
+          "登录"
+        ],
+        "summary": "Session",
+        "operationId": "session_api_auth_session_get",
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "写操作必需的会话绑定CSRF，GET可留空",
+              "title": "X-Csrf-Token"
+            },
+            "description": "写操作必需的会话绑定CSRF，GET可留空"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/logout": {
+      "post": {
+        "tags": [
+          "登录"
+        ],
+        "summary": "Logout",
+        "operationId": "logout_api_auth_logout_post",
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "写操作必需的会话绑定CSRF，GET可留空",
+              "title": "X-Csrf-Token"
+            },
+            "description": "写操作必需的会话绑定CSRF，GET可留空"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/password": {
+      "post": {
+        "tags": [
+          "登录"
+        ],
+        "summary": "Password",
+        "operationId": "password_api_auth_password_post",
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "写操作必需的会话绑定CSRF，GET可留空",
+              "title": "X-Csrf-Token"
+            },
+            "description": "写操作必需的会话绑定CSRF，GET可留空"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/health": {
       "get": {
         "tags": [
@@ -32,6 +267,26 @@
         ],
         "summary": "Ledgers",
         "operationId": "ledgers_api_ledgers_get",
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "写操作必需的会话绑定CSRF，GET可留空",
+              "title": "X-Csrf-Token"
+            },
+            "description": "写操作必需的会话绑定CSRF，GET可留空"
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -40,13 +295,18 @@
                 "schema": {}
               }
             }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
           }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ]
+        }
       },
       "post": {
         "tags": [
@@ -54,15 +314,35 @@
         ],
         "summary": "Add Ledger",
         "operationId": "add_ledger_api_ledgers_post",
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "写操作必需的会话绑定CSRF，GET可留空",
+              "title": "X-Csrf-Token"
+            },
+            "description": "写操作必需的会话绑定CSRF，GET可留空"
+          }
+        ],
         "requestBody": {
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/LedgerIn"
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "201": {
@@ -83,12 +363,7 @@
               }
             }
           }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ]
+        }
       }
     },
     "/api/ledgers/{ledger_id}": {
@@ -98,11 +373,6 @@
         ],
         "summary": "Get Ledger",
         "operationId": "get_ledger_api_ledgers__ledger_id__get",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "parameters": [
           {
             "name": "ledger_id",
@@ -112,6 +382,24 @@
               "type": "string",
               "title": "Ledger Id"
             }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "写操作必需的会话绑定CSRF，GET可留空",
+              "title": "X-Csrf-Token"
+            },
+            "description": "写操作必需的会话绑定CSRF，GET可留空"
           }
         ],
         "responses": {
@@ -143,11 +431,6 @@
         ],
         "summary": "Accounts",
         "operationId": "accounts_api_ledgers__ledger_id__accounts_get",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "parameters": [
           {
             "name": "ledger_id",
@@ -157,6 +440,24 @@
               "type": "string",
               "title": "Ledger Id"
             }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "写操作必需的会话绑定CSRF，GET可留空",
+              "title": "X-Csrf-Token"
+            },
+            "description": "写操作必需的会话绑定CSRF，GET可留空"
           }
         ],
         "responses": {
@@ -186,11 +487,6 @@
         ],
         "summary": "Add Account",
         "operationId": "add_account_api_ledgers__ledger_id__accounts_post",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "parameters": [
           {
             "name": "ledger_id",
@@ -200,6 +496,24 @@
               "type": "string",
               "title": "Ledger Id"
             }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "写操作必需的会话绑定CSRF，GET可留空",
+              "title": "X-Csrf-Token"
+            },
+            "description": "写操作必需的会话绑定CSRF，GET可留空"
           }
         ],
         "requestBody": {
@@ -241,11 +555,6 @@
         ],
         "summary": "Categories",
         "operationId": "categories_api_ledgers__ledger_id__categories_get",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "parameters": [
           {
             "name": "ledger_id",
@@ -255,6 +564,24 @@
               "type": "string",
               "title": "Ledger Id"
             }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "写操作必需的会话绑定CSRF，GET可留空",
+              "title": "X-Csrf-Token"
+            },
+            "description": "写操作必需的会话绑定CSRF，GET可留空"
           }
         ],
         "responses": {
@@ -284,11 +611,6 @@
         ],
         "summary": "Add Category",
         "operationId": "add_category_api_ledgers__ledger_id__categories_post",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "parameters": [
           {
             "name": "ledger_id",
@@ -298,6 +620,24 @@
               "type": "string",
               "title": "Ledger Id"
             }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "写操作必需的会话绑定CSRF，GET可留空",
+              "title": "X-Csrf-Token"
+            },
+            "description": "写操作必需的会话绑定CSRF，GET可留空"
           }
         ],
         "requestBody": {
@@ -339,11 +679,6 @@
         ],
         "summary": "Transactions",
         "operationId": "transactions_api_ledgers__ledger_id__transactions_get",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "parameters": [
           {
             "name": "ledger_id",
@@ -480,6 +815,24 @@
               "default": 0,
               "title": "Offset"
             }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "写操作必需的会话绑定CSRF，GET可留空",
+              "title": "X-Csrf-Token"
+            },
+            "description": "写操作必需的会话绑定CSRF，GET可留空"
           }
         ],
         "responses": {
@@ -509,11 +862,6 @@
         ],
         "summary": "Add Transaction",
         "operationId": "add_transaction_api_ledgers__ledger_id__transactions_post",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "parameters": [
           {
             "name": "ledger_id",
@@ -523,6 +871,24 @@
               "type": "string",
               "title": "Ledger Id"
             }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "写操作必需的会话绑定CSRF，GET可留空",
+              "title": "X-Csrf-Token"
+            },
+            "description": "写操作必需的会话绑定CSRF，GET可留空"
           }
         ],
         "requestBody": {
@@ -564,11 +930,6 @@
         ],
         "summary": "Get Transaction",
         "operationId": "get_transaction_api_ledgers__ledger_id__transactions__transaction_id__get",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "parameters": [
           {
             "name": "ledger_id",
@@ -587,6 +948,24 @@
               "type": "string",
               "title": "Transaction Id"
             }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "写操作必需的会话绑定CSRF，GET可留空",
+              "title": "X-Csrf-Token"
+            },
+            "description": "写操作必需的会话绑定CSRF，GET可留空"
           }
         ],
         "responses": {
@@ -618,11 +997,6 @@
         ],
         "summary": "Void",
         "operationId": "void_api_ledgers__ledger_id__transactions__transaction_id__void_post",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "parameters": [
           {
             "name": "ledger_id",
@@ -641,6 +1015,24 @@
               "type": "string",
               "title": "Transaction Id"
             }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "写操作必需的会话绑定CSRF，GET可留空",
+              "title": "X-Csrf-Token"
+            },
+            "description": "写操作必需的会话绑定CSRF，GET可留空"
           }
         ],
         "requestBody": {
@@ -682,11 +1074,6 @@
         ],
         "summary": "Balances",
         "operationId": "balances_api_ledgers__ledger_id__balances_get",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "parameters": [
           {
             "name": "ledger_id",
@@ -713,6 +1100,24 @@
               ],
               "title": "As Of"
             }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "写操作必需的会话绑定CSRF，GET可留空",
+              "title": "X-Csrf-Token"
+            },
+            "description": "写操作必需的会话绑定CSRF，GET可留空"
           }
         ],
         "responses": {
@@ -744,11 +1149,6 @@
         ],
         "summary": "Statistics",
         "operationId": "statistics_api_ledgers__ledger_id__statistics_get",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "parameters": [
           {
             "name": "ledger_id",
@@ -792,6 +1192,24 @@
               ],
               "title": "End Date"
             }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "写操作必需的会话绑定CSRF，GET可留空",
+              "title": "X-Csrf-Token"
+            },
+            "description": "写操作必需的会话绑定CSRF，GET可留空"
           }
         ],
         "responses": {
@@ -823,11 +1241,6 @@
         ],
         "summary": "Audit",
         "operationId": "audit_api_ledgers__ledger_id__audit_get",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "parameters": [
           {
             "name": "ledger_id",
@@ -860,6 +1273,24 @@
               "default": 0,
               "title": "Offset"
             }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "写操作必需的会话绑定CSRF，GET可留空",
+              "title": "X-Csrf-Token"
+            },
+            "description": "写操作必需的会话绑定CSRF，GET可留空"
           }
         ],
         "responses": {
@@ -891,11 +1322,6 @@
         ],
         "summary": "Template",
         "operationId": "template_api_ledgers__ledger_id__excel_template_get",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "parameters": [
           {
             "name": "ledger_id",
@@ -915,6 +1341,24 @@
               "default": false,
               "title": "Example"
             }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "写操作必需的会话绑定CSRF，GET可留空",
+              "title": "X-Csrf-Token"
+            },
+            "description": "写操作必需的会话绑定CSRF，GET可留空"
           }
         ],
         "responses": {
@@ -946,11 +1390,6 @@
         ],
         "summary": "Export",
         "operationId": "export_api_ledgers__ledger_id__excel_export_get",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "parameters": [
           {
             "name": "ledger_id",
@@ -960,6 +1399,24 @@
               "type": "string",
               "title": "Ledger Id"
             }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "写操作必需的会话绑定CSRF，GET可留空",
+              "title": "X-Csrf-Token"
+            },
+            "description": "写操作必需的会话绑定CSRF，GET可留空"
           }
         ],
         "responses": {
@@ -991,11 +1448,6 @@
         ],
         "summary": "Import File",
         "operationId": "import_file_api_ledgers__ledger_id__excel_import_post",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "parameters": [
           {
             "name": "ledger_id",
@@ -1015,6 +1467,24 @@
               "default": true,
               "title": "Dry Run"
             }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "写操作必需的会话绑定CSRF，GET可留空",
+              "title": "X-Csrf-Token"
+            },
+            "description": "写操作必需的会话绑定CSRF，GET可留空"
           }
         ],
         "requestBody": {
@@ -1169,6 +1639,57 @@
         ],
         "title": "LedgerIn"
       },
+      "LoginIn": {
+        "properties": {
+          "username": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{2,63}$",
+            "title": "Username"
+          },
+          "password": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "format": "password",
+            "title": "Password",
+            "writeOnly": true
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "username",
+          "password"
+        ],
+        "title": "LoginIn"
+      },
+      "PasswordIn": {
+        "properties": {
+          "old_password": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "format": "password",
+            "title": "Old Password",
+            "writeOnly": true
+          },
+          "new_password": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 12,
+            "format": "password",
+            "title": "New Password",
+            "writeOnly": true
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "old_password",
+          "new_password"
+        ],
+        "title": "PasswordIn"
+      },
       "TransactionIn": {
         "properties": {
           "external_key": {
@@ -1319,12 +1840,6 @@
           "reason"
         ],
         "title": "VoidIn"
-      }
-    },
-    "securitySchemes": {
-      "HTTPBearer": {
-        "type": "http",
-        "scheme": "bearer"
       }
     }
   }

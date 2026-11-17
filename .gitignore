@@ -40,3 +40,5 @@ artifacts/releases/
 *.tar.gz
 .auth-*-source.html
 .DS_Store
+artifacts/reports/auth/delivery-manifest.json
+artifacts/reports/auth/git-state.json

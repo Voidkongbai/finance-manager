@@ -38,9 +38,11 @@ def test_demo_formal_business_permissions_totals_clear_and_rebuild(tmp_path):
         safety=demo.clear(root)
         assert Path(safety).is_file()
         assert c.get('/api/ledgers').status_code==401
+        credentials=json.loads((directory/'credentials.json').read_text())
         sign_in(c,credentials['username'],credentials['password'])
         assert c.get('/api/ledgers').json()==[]
         demo.clear(root,rebuild=True)
+        credentials=json.loads((directory/'credentials.json').read_text())
         sign_in(c,credentials['username'],credentials['password'])
         assert len(c.get('/api/ledgers').json())==2
     assert formal.read_bytes()==original

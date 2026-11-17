@@ -1,98 +1,81 @@
-# 财务管理系统 · 本地 Web UI
+# 账与本 · 本地财务管理系统 0.2
 
-为 Void 构建的本地财务管理系统：FastAPI + SQLite + 原生中文 Web UI。支持多账本、多资金账户、五种流水、分类/月份/日期范围统计、Excel 预览后整批导入与导出。页面由 FastAPI 同源托管，无 CDN、Node 构建或前端安装步骤。未连接金融账户。
+Vue 3 + TypeScript + Vite 前端，FastAPI + SQLite 后端。支持独立账号密码登录、私有多账本、多资金账户、精确金额、收支统计、Excel 先预览后整批导入及导出。
 
-## 快速启动
+**当前只在本地开发；等待 Void 明确要求后再运行 Docker 或部署服务器。** 没有默认密码、公开注册或金融账户接入。旧 API_TOKEN 已停用，不能绕过账号与账本授权。
 
-**当前只做本地开发，等待 Void 明确要求后再部署 Docker。** 开发要求 Python **3.13**；所有金额使用整数分，HTTP 与 Excel 均用十进制字符串，不使用浮点计算。下面的账目、名称和金额都是合成示例。
+## 首次使用
+
+环境：Python 3.13、Node 22.12+（本次使用 Node 26）、npm。项目根目录：
 
 ```bash
 cd /Users/void/Documents/Project/finance-manager
-python3.13 -m venv .venv
-.venv/bin/python -m pip install -r requirements-test.lock
-.venv/bin/python -m uvicorn finance_manager.api:app --host 127.0.0.1 --port 8000 --workers 1
+./scripts/setup.sh
+./scripts/manage.sh init
+./scripts/manage.sh user-create void
+./scripts/dev.sh
 ```
 
-本机若已有 uv，可用 `uv venv --python python3.13 .venv`、`uv pip install --python .venv/bin/python -r requirements-test.lock`。终端访问境外依赖源时按系统代理前置以下环境；zsh 必须给带星号的参数加引号，变量只在本条命令生效：
+创建账号时在终端两次隐藏输入12–128字符密码，不把密码写进命令、聊天或配置。随后打开 **http://127.0.0.1:8000/** 登录。每个用户只能看到自己的账本；其他使用者分别执行 `user-create 用户名`。普通账号没有账号管理或他人账本权限。
+
+`setup.sh` 安装精确锁定依赖并构建前端，境外依赖请求使用本机系统代理127.0.0.1:7897，环境仅作用于本条命令。若换机器，请按实际系统代理调整脚本。`dev.sh` 默认构建前端并由FastAPI同源托管，不依赖常驻Vite。已有数据仍保留原 `data/finance.sqlite3` 路径，程序升级前会安全备份。
+
+需前端热更新时运行 `./scripts/dev.sh --hot`，访问 **http://127.0.0.1:5173/static/**。Vite代理 `/api` 至后端8000，保留Host，后端可信来源精确设为5173，不放宽生产保护。已实际验证代理下的Cookie登录、CSRF写入和跨源拒绝。
+
+## 可以直接体验的独立演示
+
+已实际生成 **`.demo/demo.sqlite3`**，账号名 **`demo`**。随机密码只在本机 **`.demo/credentials.json`**，目录权限0700、秘密文件0600，不在本文、版本库或交付包。请在本机安全查看此文件后登录，不要把内容发到聊天。
 
 ```bash
-env https_proxy=http://127.0.0.1:7897 http_proxy=http://127.0.0.1:7897 'no_proxy=localhost,127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,*.local' .venv/bin/python -m pip install -r requirements-test.lock
+./scripts/dev.sh --demo
 ```
 
-打开 **`http://127.0.0.1:8000/`** 使用中文界面；`/docs` 保留交互 API 文档。默认开发模式、数据库 `data/finance.sqlite3`，**开发模式空 Token 只适用于本机回环监听**。本项目没有替 Void 启动常驻服务。
+仍访问 http://127.0.0.1:8000/，这是演示库，默认正式库不变。两个合成CNY账本：家庭日常净额 **64,120.00**，学习项目净额 **5,640.00**；含三个账户类型、开户余额、三个月份、收支/转账/还款/部分退款和作废示例。
 
-| 环境变量 | 默认值 | 含义 |
-| --- | --- | --- |
-| `DATABASE_PATH` | `data/finance.sqlite3` | SQLite 路径，可用绝对路径 |
-| `APP_MODE` | `development` | `production` 必须设置 Token；容器已固定为 production |
-| `API_TOKEN` | 空 | 至少 32 个 ASCII 字符，不能有首尾空白；业务接口用 Bearer 认证 |
-
-`/health`、接口文档和 OpenAPI 描述公开，但不返回财务记录或令牌。业务接口均受配置的 Token 保护。不要将 Token 放入 URL 或版本库。
-
-## 未来 Docker 交付配置（当前不运行）
-
-以下命令留作未来部署参考，只有 Void 明确要求后再执行。本次 Web UI 开发未构建或运行 Docker；历史仅后端版本的容器验证见 `docs/VALIDATION.md`，不能视为当前 UI 版本的镜像验证。
+停止演示服务后，可用一条命令清空或重建：
 
 ```bash
-cp .env.example .env
-# 用安全编辑器填入本地随机生成的 API_TOKEN，例如 secrets.token_urlsafe(32) 的结果。
-chmod 600 .env
-docker compose config --quiet
-docker compose build
-docker compose up -d
-docker compose ps
-curl --fail http://127.0.0.1:8000/health
+./scripts/manage.sh demo clear --confirm-stopped
+./scripts/manage.sh demo rebuild --confirm-stopped
 ```
 
-`.env.example` 不含秘密，空 Token 会导致 Compose 校验失败；短 Token 会导致应用启动失败。生产依赖锁定在 `requirements.lock`，测试依赖锁定在 `requirements-test.lock`。镜像仅复制业务代码和生产锁文件，排除了数据库、备份、测试、样例与 `.env`。基础镜像为 `python:3.13-slim`，尚未锁镜像摘要；正式发布可在完成服务器构建验证后锁定摘要。
+二者仅操作当前项目固定、有库内外匹配标记的 `.demo/demo.sqlite3`，先做一致性备份，再清空或重建。演示账号保留，但密码随机轮换至本机私密文件、旧会话撤销。无路径参数，拒绝未标记库/符号链接；首次 `demo init` 拒绝覆盖现有内容。本次只在另一个临时副本验证了清空/重建，给Void的演示库保持完整。详情见 [演示说明](docs/DEMO.md)。
 
-容器以 UID/GID **10001** 非 root 运行，单 worker；根文件系统只读，`/tmp` 为受限临时盘。SQLite 持久化在 `finance_data` 命名卷，备份在独立 `finance_backups` 卷。容器内部监听 `0.0.0.0:8000`，宿主端口只发布至 `127.0.0.1:8000`，健康检查访问 `/health`。不要使用 `docker compose down -v`，它会删除数据卷。
+## 目录
 
-未来服务器部署：复制项目、设置 `.env`、构建启动；将 Caddy/Nginx 等 HTTPS 反向代理配置到宿主 `127.0.0.1:8000`，只公开 443，保持 API Token；设置请求体上限约 6 MiB、合理请求速率与超时。当前不提供多用户登录、分账本授权、TLS 证书或公网自动部署。一个 Token 可以访问所有账本，**账本隔离是业务引用隔离，不是用户权限隔离**。不要将不同权限的用户共用此实例。
+| 目录 | 内容 |
+| --- | --- |
+| `frontend/` | Vue工程、精确npm锁；src下按views/components/api/composables/types拆分 |
+| `backend/` | Python工程、精确依赖锁、src/finance_manager、财务及安全测试 |
+| `docs/` | 使用/API/安全/迁移/验收；原需求在specs，历史文档和截图保留 |
+| `scripts/` | 本地安装、启动、用户管理、验证、打包 |
+| `deploy/` | 未来多阶段Docker及Compose配置，本次未执行 |
+| `artifacts/` | reports合成验证证据、logs临时日志、releases发行包及历史归档 |
+| `runtime/`、`data/`、`backups/`、`.demo/` | 本机运行、保全、备份和演示资料，全部排除Git/交付包 |
 
-## 功能与规则
+构建资源由Vite写入 `backend/src/finance_manager/static/`，属于可再生输出，不跟踪Git；wheel和源码发行包会包含它。前端源码没有塞入单个App.vue，页面和安全状态各自有明确模块。
 
-- 每个账本一个币种；支持 CNY/USD/EUR/GBP/HKD/SGD/AUD/CAD/CHF/NZD，两位小数，不做汇率换算。
-- 账户类型 `cash/bank/credit/other`。资产为正，信用卡欠款为负；允许透支与信用卡正余额，暂不做授信额度控制。
-- 开户余额只进入余额基线，不计收入。余额 = 开户余额 + 有效转入 − 有效转出；不保存可变余额字段。开户余额是整段账目历史的基线，没有开户日；`as_of` 只限制流水日期。
-- `income` 收入、`expense` 支出、`transfer` 转账、`repayment` 信用卡还款、`refund` 退款。转账和还款作为单条双向流水原子入库，排除收支统计；还款目标必须是信用卡。手续费另录一条有分类的支出。
-- 退款必须关联同账本原始支出，不能早于原支出日期；有效退款总额不能超过原支出。可以退回同账本另一账户，分类自动沿用原支出。按**退款发生日**冲减消费，不改写原消费月份。
-- `income` 收入；`gross_expense` 原支出；`refunds` 退款；`net_expense = gross_expense - refunds`；`net_income = income - gross_expense + refunds`。某月份只有历史消费退款时，净支出可为负。转账还款不在这组统计里。
-- 金额输入是字符串，例如 `"12.30"`；流水金额必须正且不超过 `999999999999.99`。拒绝零、负、超过两位小数、数值类型、NaN/Infinity、科学计数法。开户余额可为零或负。汇总使用 Python 整数，输出始终两位小数字符串。
-- 记账日期严格为 `YYYY-MM-DD`，起止日均包含，不含时分秒；不进行时区转换。审计时间是 UTC ISO 8601。
-- 账户、分类和流水有账本内唯一 `external_key`（1–80 位，字母/数字开头，后续允许 `_.:-`）。相同键且规范化内容相同则跳过，内容不同返回 409；流水 UUID 稳定。HTTP 金额 `10` 与 `10.00` 等价。
-- 不提供静默修改/删除流水：先作废，后用新外部键重录；保留创建、作废、Excel 导入审计。原支出还有有效退款时禁止作废，须先作废退款。同原因重复作废安全，不可改原作废原因。原键重试不会复活已作废流水。
-- 本阶段账户及分类创建后不提供修改/删除接口；开账余额有误应在新账本重新导入或走后续受审计的调整功能。
+## 使用和保护
 
-## 页面使用
+账本选择/创建、资金账户、收支分类、五种流水、退款和作废、分页筛选、日期/月/分类统计、Excel模板/示例/预览提交均在中文界面操作。金额一律十进制**字符串**，内部整数分；开户余额不算收入，转账还款不算消费，退款按发生日冲减原分类。每账本单币种，暂不换汇。
 
-1. 新建账本，选择币种，再添加资金账户和收入/支出分类。空账本不会自动生成样例。
-2. 在“流水记账”选择类型、日期、金额及中文账户/分类；支出行可直接发起退款。流水作废需原因和勾选确认。
-3. 在“财务概览”查看全部流水余额，并按日期范围查看收入、净支出、净收入及月份/分类统计。
-4. 在“导入与导出”下载模板、示例或账本；选择 .xlsx 后先预览，再明确确认提交。
-5. 若服务设置 API_TOKEN，展开“访问设置”输入密钥。密钥仅在内存使用，刷新或关闭页面即丢失，不写入 URL 或浏览器存储。
+- [界面与业务口径](docs/UI.md) / [Excel格式](docs/EXCEL.md)
+- [安全、配置与官方依据](docs/SECURITY.md) / [API协议](docs/API.md)
+- [迁移、离线用户管理与恢复](docs/OPERATIONS.md)
+- [当前统一验收](docs/AUTH_VALIDATION.md) / [目录与Git开发记录](docs/DEVELOPMENT.md)
 
-[详细界面说明与当前限制](docs/UI.md) · [桌面预览](docs/screenshots/ui-desktop.png) · [窄屏预览](docs/screenshots/ui-narrow.png)
+会话为8小时、HttpOnly、SameSite=Strict Cookie，生产必须HTTPS/Secure；所有写入还需会话绑定CSRF和可信Origin。登录有数据库持久限流。退出、改密、重设及禁用撤销会话；改密需验证旧密码。API财务和认证响应no-store，不在URL/浏览器存储放认证秘密。没有邮件找回、第三方登录、2FA或账本分享。
 
-## API 与资料
+旧v1数据库迁移至v2前用SQLite backup API保全。原无归属账本不可被首位访客接管，需离线 `unclaimed-ledgers`、`claim-ledger 账本ID 用户名` 明确分配。恢复备份不会复活旧会话。
 
-- [UI 使用及验收](docs/UI.md) / [本次 UI 验证](docs/UI_VALIDATION.md) / [主管独立复核](docs/UI_REVIEW.md)
-- [API 使用示例](docs/API.md)
-- [Excel 格式、导入规则与限制](docs/EXCEL.md)
-- [备份、升级与恢复](docs/OPERATIONS.md)
-- `docs/openapi.json`：本次生成的接口描述；运行时 `/openapi.json` 是当前代码的描述。
-- `docs/schema.sql`：v1 初始化模式的可读副本，实际迁移入口在 `finance_manager/db.py`。
-- `examples/template.xlsx`、`examples/example.xlsx`：空模板与可跑通的合成示例。
-- `finance_manager/models.py`：输入及金额；`service.py`：业务；`db.py`：存储/事务；`excel.py`：交换；`api.py`：HTTP/页面托管；`static/`：HTML/CSS/JS；`admin.py`：备份恢复。
-
-## 验证与当前边界
+## 实际验证与Git
 
 ```bash
-.venv/bin/python -m pytest --junitxml=ui-test-results.xml
+./scripts/test.sh
 ```
 
-本次原 66 项后端回归保留，并新增 3 项页面路由/资源与认证隔离/异目录运行检查，实际共 **69 项通过**。安装包内的根页面与 JS/CSS 已通过独立 wheel 的真实 HTTP 启停验证；浏览器已实际验证五种流水、退款作废、筛选分页、Excel 往返、网络重试、切换账本隔离和窄屏布局。结果与限制见 [本次 UI 验证](docs/UI_VALIDATION.md)，测试报告为 `ui-test-results.xml`。全部使用专属临时合成库，未污染默认 `data/finance.sqlite3`。
+当前实际通过 **81项后端测试**（保留原69项并改为真实合成账号登录）、**9项前端测试**、TypeScript检查、Vue构建；真实浏览器已验证登录/刷新/改密/退出、A/B用户隔离、记账/退款/还款/转账/作废、Excel往返及网络重试；Vite代理和独立wheel也通过实际HTTP验证。报告见 `artifacts/reports/auth/`。本次没有执行Docker命令或远程部署，历史仅后端容器证据不代表当前版本。
 
-[历史后端验证](docs/VALIDATION.md)与 `docker-review-results.json` 保留了财务主管此前的后端和 Docker ARM64 验收证据；本次 UI 版本未运行 Docker，也未部署服务器。
+本地Git已建立，包含进行中真实快照和分阶段提交，无远程、无推送。日常用 `git status`、`git diff`、`git log --oneline`；最终提交见仓库最新验收提交。Git保存代码，不保存财务数据库、密码、会话或备份。
 
-适合单实例、小规模使用；SQLite 开启外键、WAL、10 秒 busy_timeout、索引，写事务采用 BEGIN IMMEDIATE；读统计使用一致性快照。不要多副本共享 SQLite，不放在网络文件系统。尚无多用户权限、外币换汇、账单厂商适配、定期任务、预算、附件管理或完整会计凭证。Excel 是业务数据交换，不是数据库审计历史的替代备份。批次最大 5 MiB / 10000 条业务记录，预览也短暂占写锁；全量统计及导出适合当前少量用户规模。
+默认 `data/finance.sqlite3` 在检查时已是v2，另有v1迁移备份，两者账本/账户/交易均为0；已额外做一致性保全，未删除或掩盖。当前证据不足以确定触发迁移的调用来源，不能声称默认库从未变更。详见验收记录；此后所有测试均用专属临时库。

@@ -1,0 +1,33 @@
+[
+  {
+    "source": "/Users/void/Documents/Project/finance-manager/data/finance.sqlite3",
+    "observed_mtime_utc": "2026-11-17T14:14:00.215024+00:00",
+    "bytes": 163840,
+    "schema_version": 2,
+    "counts": {
+      "ledgers": 0,
+      "accounts": 0,
+      "transactions": 0,
+      "users": 0
+    },
+    "safety_copy": "/Users/void/Documents/Project/finance-manager/runtime/safety/20261117T141737Z-finance.sqlite3",
+    "origin_status": "现有日志与剩余进程不足以确认触发迁移的调用来源；保留原库与迁移前备份，不声称从未变更",
+    "final_mtime_utc": "2026-11-17T14:14:00.215024+00:00",
+    "after_observation_mtime_unchanged": true
+  },
+  {
+    "source": "/Users/void/Documents/Project/finance-manager/data/pre-migrate-20261117T141358Z-1a451d28.sqlite3",
+    "observed_mtime_utc": "2026-11-17T14:13:58.388578+00:00",
+    "bytes": 94208,
+    "schema_version": 1,
+    "counts": {
+      "ledgers": 0,
+      "accounts": 0,
+      "transactions": 0
+    },
+    "safety_copy": "/Users/void/Documents/Project/finance-manager/runtime/safety/20261117T141737Z-pre-migrate-20261117T141358Z-1a451d28.sqlite3",
+    "origin_status": "现有日志与剩余进程不足以确认触发迁移的调用来源；保留原库与迁移前备份，不声称从未变更",
+    "final_mtime_utc": "2026-11-17T14:13:58.388578+00:00",
+    "after_observation_mtime_unchanged": true
+  }
+]

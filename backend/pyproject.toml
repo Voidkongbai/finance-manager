@@ -28,4 +28,4 @@ addopts = "-q"
 pythonpath = ["src"]
 
 [tool.setuptools.package-data]
-finance_manager = ["static/*.html", "static/assets/*"]
+finance_manager = ["static/*.html", "static/assets/*", "static/apidocs/*"]

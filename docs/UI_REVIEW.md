@@ -1,5 +1,8 @@
 # 财务主管独立复核
 
+> 0.1历史证据，当前账号+Vue版本见[统一验收](AUTH_VALIDATION.md)。原根目录结果文件现移至`artifacts/reports/history/`，历史命令保留当时路径，不作为当前执行步骤。
+
+
 日期：2026-11-17，中国时间。本次只做本地开发验证，未执行 Docker 或服务器部署。
 
 - 独立复跑 `.venv/bin/python -m pytest --junitxml=ui-review-test-results.xml`：**69 passed, 1 warning in 1.57s**，退出码 0；`node --check finance_manager/static/app.js` 通过。警告为已知测试客户端弃用提示。

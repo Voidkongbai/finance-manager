@@ -1,79 +1,39 @@
-# API 使用示例
+# API协议 · 0.2账号认证
 
-交互文档：`/docs`。全部业务路由以 `/api` 开头，若设置 API_TOKEN 则发送 `Authorization: Bearer <token>`。以下示例在无 Token 的本地开发模式使用，示例数据均为合成数据。
+原Bearer/API_TOKEN接口已停用。所有 `/api/ledgers` 路由必须登录，默认每个用户只访问自己的账本，财务响应no-store；他人或未认领账本404。OpenAPI在 `/openapi.json`，文档 `/docs`。
 
-## 创建及记账
+## 登录会话
 
-```bash
-curl -sS -X POST http://127.0.0.1:8000/api/ledgers \
-  -H 'Content-Type: application/json' -d '{"name":"家庭账本","currency":"CNY"}'
-```
+1. `GET /api/auth/csrf`：设置HttpOnly预登录Cookie，JSON返回csrf_token。
+2. `POST /api/auth/login`：JSON `{username,password}`，携带同一个Cookie、`Origin: 配置的APP_ORIGIN`及`X-CSRF-Token: 预登录csrf_token`。成功仅通过HttpOnly Cookie颁发会话，JSON为user及会话绑定csrf_token，不返回会话Cookie值。
+3. `GET /api/auth/session`：登录后获取当前user和CSRF，支持页面刷新，不延长绝对8小时有效期。
+4. `POST /api/auth/logout`：同源+CSRF，撤销当前会话。
+5. `POST /api/auth/password`：同源+CSRF，JSON `{old_password,new_password}`；成功撤销所有会话，必须重新登录。
 
-将返回的账本 `id` 替换下方 `LEDGER`，账户 `id` 替换 `BANK`、分类 `id` 替换 `FOOD`。`external_key` 是稳定的导入/幂等键；引用字段使用 API 返回的内部 UUID。
+客户端Cookie jar必须开启，所有写操作（包括Excel multipart）都需Origin与X-CSRF-Token。没有CORS开放、注册或账号管理网络接口。用户名不存在/错误密码/禁用均为统一401；频率超限429及Retry-After。
 
-```bash
-curl -sS -X POST http://127.0.0.1:8000/api/ledgers/LEDGER/accounts \
-  -H 'Content-Type: application/json' \
-  -d '{"external_key":"bank","name":"银行卡","type":"bank","opening_balance":"1000.00"}'
-curl -sS -X POST http://127.0.0.1:8000/api/ledgers/LEDGER/categories \
-  -H 'Content-Type: application/json' \
-  -d '{"external_key":"food","name":"餐饮","kind":"expense"}'
-curl -sS -X POST http://127.0.0.1:8000/api/ledgers/LEDGER/transactions \
-  -H 'Content-Type: application/json' \
-  -d '{"external_key":"lunch-20260110","kind":"expense","date":"2026-01-10","amount":"20.30","source_account_id":"BANK","category_id":"FOOD","memo":"示例午餐"}'
-```
+不要把密码放curl命令行或URL。可直接用网页，或在本地程序里使用getpass读取，Cookie和CSRF仅内存保留。测试用例和 `scripts/smoke_http.py` 展示了标准库Cookie jar的真实实现，没有固定密码。
 
-账户、分类、流水创建返回 `{"created":true,"item":{...}}`；相同内容重试 `created:false`。账本创建直接返回账本对象（201），账本创建本身未提供幂等键。
+## 账本业务
 
-| kind | 必填引用字段 | 不允许字段 |
-| --- | --- | --- |
-| income | destination_account_id、收入 category_id | source_account_id、refund_of_id |
-| expense | source_account_id、支出 category_id | destination_account_id、refund_of_id |
-| transfer | source_account_id、destination_account_id，且不同 | category_id、refund_of_id |
-| repayment | source_account_id、信用卡 destination_account_id，且不同 | category_id、refund_of_id |
-| refund | destination_account_id、原始支出 refund_of_id | source_account_id；category_id 可省略，填写则须与原支出相同 |
-
-未使用的引用字段请省略或传 `null`。账户、分类、原支出必须属于 URL 中的账本。退款的金额为正数，服务自动决定其收支方向。
-
-作废后重录：
-
-```bash
-curl -sS -X POST http://127.0.0.1:8000/api/ledgers/LEDGER/transactions/TX_ID/void \
-  -H 'Content-Type: application/json' -d '{"reason":"金额录错，将用新外部键重录"}'
-```
-
-## 查询及统计
-
-| 方法/路由（以下省略 `/api/ledgers/{ledger_id}`） | 用途 |
+| 路径（省略/api/ledgers/{ledger_id}） | 用途 |
 | --- | --- |
-| GET /accounts、/categories | 账户/分类清单 |
-| GET /transactions | 默认有效流水；支持 start_date、end_date、kind、account_id、category_id、status=active/void/all、limit=1..200、offset≥0 |
-| GET /transactions/{id} | 单条完整流水 |
-| GET /balances?as_of=2026-01-31 | 截至指定日的账户余额及净余额；不传 as_of 则含所有有效流水（包括未来日期） |
-| GET /statistics?start_date=2026-01-01&end_date=2026-01-31 | 收支总计、月份和分类汇总；未传范围则全部 |
-| GET /audit?limit=50&offset=0 | 不可通过 API 修改的审计记录，含 UTC 时间 |
-| GET /excel/template?example=true | 合成示例；省略 example 则下载空模板 |
-| GET /excel/export | 含账户、分类、全部有效/作废流水的 XLSX |
-| POST /excel/import?dry_run=true | multipart 文件预览；显式 false 才提交 |
+| GET/POST /api/ledgers | 本人的账本列表/创建；新账本归创建者 |
+| GET 空后缀 | 本账本详情 |
+| GET/POST /accounts、/categories | 账户/分类列表和幂等创建 |
+| GET/POST /transactions | 查询与幂等录入 |
+| GET /transactions/{id} | 详情 |
+| POST /transactions/{id}/void | JSON `{reason}`，保留审计 |
+| GET /balances?as_of=YYYY-MM-DD | 开户余额加截至日有效流水；省略则全部 |
+| GET /statistics?start_date=...&end_date=... | 收入、原支出、退款、净支出、净收入及月份/分类统计 |
+| GET /audit?limit=50&offset=0 | 本账本审计，含操作者id；旧审计操作者NULL |
+| GET /excel/template?example=true、/excel/export | 模板/合成示例/导出 |
+| POST /excel/import?dry_run=true或false | multipart file，先预览再显式提交 |
 
-## Excel 操作
+流水过滤start_date、end_date、kind、account_id、category_id、status=active/void/all；分页limit为1..200、offset≥0。起止日期均包含。
 
-```bash
-curl --fail -o template.xlsx http://127.0.0.1:8000/api/ledgers/LEDGER/excel/template
-curl --fail -F 'file=@examples/example.xlsx' 'http://127.0.0.1:8000/api/ledgers/LEDGER/excel/import?dry_run=true'
-curl --fail -F 'file=@examples/example.xlsx' 'http://127.0.0.1:8000/api/ledgers/LEDGER/excel/import?dry_run=false'
-curl --fail -o export.xlsx http://127.0.0.1:8000/api/ledgers/LEDGER/excel/export
-```
+金额字符串例如`"12.30"`，内部整数分；income要求destination_account_id和收入category_id，expense要求source_account_id和支出category_id，transfer/repayment要求不同的转出/转入账户且无分类（还款目标信用卡），refund要求destination_account_id、有效原支出refund_of_id，可省略分类自动继承。账户及引用都必须属于当前账本。自动external_key由网页生成；同键同规范内容返回created:false，异内容409。
 
-启用认证时，在上述每条命令增加从本地安全环境读取的认证头，不要在共享终端记录中直接写入实际 Token。
+开户余额独立，不计收入；资产为正欠款为负；退款累计不可超原支出，退款不能早于原支出且按退款发生日冲减。原支出有有效退款时不能作废。手续费单记支出。
 
-## 错误
-
-- 401：需要有效 Bearer Token。
-- 404：账本不存在。
-- 409：同键异内容、累计退款超额、原支出尚有有效退款或作废状态冲突。
-- 413：请求体、文件大小、展开体积或行数超限。
-- 422：字段、引用、金额、日期、币种、公式等不合法。流水引用不属于账本也返回 422。
-- 503：数据库不可用/写锁等待超时，可稍后用同一幂等键重试。
-
-Excel 错误示例：`{"detail":"Excel 导入失败，未写入任何数据","issues":[{"sheet":"流水","row":4,"message":"amount: ..."}]}`。行号是 Excel 物理行号，表头为第 1 行。单元格结构错误最多返回 100 条；业务依赖错误返回首个失败行，全批回滚，包括审计。验证错误不回显完整输入。生产环境还应由反向代理处理限流及访问日志。
+错误：401未登录/过期，403来源/CSRF/Host不符，404账本不存在或无权访问，409幂等/退款/作废冲突，413大小或行数限制，422输入不合法，429登录限流，503数据库暂不可用。错误不回显密码、Cookie、会话或完整请求正文。Excel错误有sheet/row/message，整批回滚。

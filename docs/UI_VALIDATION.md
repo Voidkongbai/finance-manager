@@ -1,5 +1,8 @@
 # 简单中文 Web UI · 本地验收
 
+> 0.1历史证据，当前账号+Vue版本见[统一验收](AUTH_VALIDATION.md)。原根目录结果文件现移至`artifacts/reports/history/`，历史命令保留当时路径，不作为当前执行步骤。
+
+
 日期：2026-11-17，中国时间。现有项目 `/Users/void/Documents/Project/finance-manager`，Python 3.13.16。按 Void 新要求，本次**只在本地开发，未运行任何 Docker 命令，未部署服务器**。`docs/VALIDATION.md` 与 `docker-review-results.json` 保留此前仅后端版本的验收，本记录不将其视为当前 UI 的 Docker 证据。
 
 ## 代码及界面

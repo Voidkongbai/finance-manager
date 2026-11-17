@@ -1,3 +1,4 @@
+// 历史原生UI/Token版辅助，不适用于当前Vue账号认证，不作为新版本证据。
 /* 仅供挂载浏览器执行的合成验收；不随 Web 页面加载，不使用真实账目。 */
 window.uiTest = (() => {
   const $ = (s) => document.querySelector(s);

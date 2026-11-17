@@ -1,0 +1,7 @@
+{
+  "vite_ui": 200,
+  "proxy_real_cookie_login": 200,
+  "csrf_private_ledger": 201,
+  "cross_origin_rejected": 403,
+  "temporary_services_stopped": true
+}

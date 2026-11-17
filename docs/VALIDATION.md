@@ -1,5 +1,8 @@
 # 历史后端交付验证记录
 
+> 0.1历史证据，当前账号+Vue版本见[统一验收](AUTH_VALIDATION.md)。原根目录结果文件现移至`artifacts/reports/history/`，历史命令保留当时路径，不作为当前执行步骤。
+
+
 > 本文保留初版后端及财务主管独立验收证据。当前 Web UI 的本地验证见 [UI_VALIDATION.md](UI_VALIDATION.md)；以下 Docker 结果属于加入 UI 之前的后端版本，本次 UI 未重新构建或运行 Docker。
 
 验证日期：2026-11-17（中国时间）。执行环境：macOS arm64，Python 3.13.16。所有记录均为合成样例，未连接金融账户，未导入真实账单，未部署外网，未留下常驻服务或定期任务。

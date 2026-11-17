@@ -1,0 +1,11 @@
+{
+  "installed_wheel": "passed",
+  "ui_root_and_assets": "passed",
+  "schema_version": 2,
+  "anonymous": 401,
+  "real_cookie_login": 200,
+  "csrf_create_private_ledger": 201,
+  "logout_revocation": 401,
+  "server_exit_code": -15,
+  "server_stopped": true
+}

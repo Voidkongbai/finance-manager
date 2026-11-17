@@ -135,6 +135,7 @@ def clear(root, *, rebuild=False):
     backups.mkdir(mode=0o700,exist_ok=True); backups.chmod(0o700)
     safety=db.backup(str(path),str(backups/f'before-clear-{uuid4().hex}.sqlite3'))
     credentials=json.loads((directory/'credentials.json').read_text())
+    credentials['password']=secrets.token_urlsafe(24)
     staged=directory/f'new-{uuid4().hex}.sqlite3'
     db.initialize(str(staged)); user_id=security.create_user(str(staged),credentials['username'],credentials['password'])
     nonce=uuid4().hex; mark(staged,nonce)
@@ -142,6 +143,7 @@ def clear(root, *, rebuild=False):
     for suffix in ('-wal','-shm'):
         Path(str(path)+suffix).unlink(missing_ok=True)
     os.replace(staged,path)
+    private_json(directory/'credentials.json',credentials,replace=True)
     private_json(directory/'marker.json',{'kind':MARKER,'nonce':nonce},replace=True)
     private_json(directory/'summary.json',summaries,replace=True)
     return safety
@@ -160,7 +162,7 @@ def main():
         else:
             if not args.confirm_stopped: raise ValueError('先停止演示服务，再明确加--confirm-stopped')
             safety=clear(Path.cwd(),rebuild=args.action=='rebuild')
-            print(f'演示库已{"重建" if args.action=="rebuild" else "清空"}，账号保留，旧会话无效；一致性备份：{safety}')
+            print(f'演示库已{"重建" if args.action=="rebuild" else "清空"}，账号保留、随机密码已轮换至私密文件，旧会话无效；一致性备份：{safety}')
     except (ValueError,OSError,sqlite3.Error) as exc:
         parser.exit(1,f'操作拒绝或失败：{exc}\n')
 

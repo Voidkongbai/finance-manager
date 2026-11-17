@@ -1,9 +1,27 @@
-# 本地开发与版本记录
+# 开发、目录与Git
 
-当前进行中快照：认证、迁移及演示工具已实现初稿，目录正在重排；Vue框架尚未交付，整体未完成验证。Git首次快照不代表可交付版本，不回填不存在的历史。
+当前0.2已将Python移到backend/src/finance_manager、测试和精确Python依赖放backend；Vue源码按frontend/src/{views,components,api,composables,types}拆分。App.vue只组织登录后布局、账本入口和路由，金融页面和安全状态不集中在一个大组件。
 
-Git只保存代码、配置、文档及经审查的合成测试报告。运行数据库、账号密码、会话、演示秘密、备份、虚拟环境、缓存和构建产物不进入Git。数据库恢复必须使用SQLite一致性备份，不能用Git代替。
+本地一条启动：`./scripts/dev.sh`，构建后同源8000；热更新`--hot`，界面5173/static/、后端8000、代理保留Host及Origin。完整检查`./scripts/test.sh`，报告在artifacts/reports/auth。Node只用于开发/构建，wheel独立运行不需Node。前端有精确package-lock，格式化`npm --prefix frontend run format`，类型检查/构建/交互测试分别有独立脚本。
 
-日常查看：`git status --short`、`git diff`、`git log --oneline`。回退代码前先备份数据库；优先以 `git worktree add ../finance-manager-review <commit>` 建立独立查看副本，或针对已提交变更使用 `git revert <commit>`。禁止用破坏性清理覆盖未提交工作。当前仅本地仓库，不创建远程或推送。
+## 实际版本历史
 
-进行中阶段更新：目录已分离backend/frontend/deploy/artifacts；Vue页面、Cookie+CSRF会话、离线用户管理、v1→v2迁移与演示工具已接通。已实际通过81项后端测试、TypeScript检查、Vue构建，前端交互用例继续补充；真实浏览器登录/改密及两个用户隔离已跑通，最终安装包和综合验收仍在进行。
+| 提交 | 当时状态 |
+| --- | --- |
+| 9a123fe | 创建本地仓库后的真实进行中快照；认证和目录重排初稿，Vue/整体未验收，明确WIP，没有回填先前历史 |
+| 5690a47 | Vue业务页面、客户端/状态/类型、目录和会话接通；当时81项后端、构建/类型检查已过，综合发行验证仍在进行 |
+| 最终验收提交（git log最新） | 当前完整测试、真实浏览器、代理与安装包证据齐全，作为可回退的认证版基线；具体ID见交付报告 |
+
+仓库只在本机，无远程、无推送。沿用已有Git身份；若缺失，仅本仓库使用明确机器人身份，不修改全局配置。提交前审查候选与暂存路径及敏感内容；数据库、WAL/SHM、备份、.env、演示/测试凭据、会话、环境、node_modules、缓存、构建/发行ZIP和临时日志全部排除，公开报告与合成预览按清单跟踪。
+
+## 日常检查与安全回退
+
+```bash
+git status --short
+git diff
+git log --oneline
+```
+
+查看旧代码优先`git worktree add ../finance-manager-review <commit>`建独立副本；撤销已提交改动优先`git revert <commit>`形成新历史，先检查并保全未提交工作。不要用reset --hard、clean或重写历史覆盖工作。切换代码前先对数据库做SQLite一致性备份，在独立数据库副本验证模式兼容；Git不保存、不恢复财务数据库或密码。v2不能直接交给v1旧程序打开。
+
+首个WIP明确不保证可运行，最终验收提交才是当前完整交付基线。克隆/新worktree需要执行setup重新生成被忽略的静态构建资源。

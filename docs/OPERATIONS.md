@@ -1,58 +1,57 @@
-# 备份、升级与恢复
+# 用户、迁移、备份与恢复（0.2）
 
-## 本地备份
+所有命令在项目根执行，先完成 `scripts/setup.sh`。程序只使用DATABASE_PATH指定的库，默认沿用原data/finance.sqlite3；演示需显式`dev.sh --demo`。
 
-```bash
-.venv/bin/python -m finance_manager.admin --database data/finance.sqlite3 init
-.venv/bin/python -m finance_manager.admin --database data/finance.sqlite3 backup backups/before-upgrade.sqlite3
-```
-
-备份使用 SQLite backup API，包含 WAL 中已提交的事务，随后做 integrity_check；目标文件已存在时拒绝覆盖。备份文件仅拥有者读写。不要对运行中的数据库仅复制 `.sqlite3` 主文件，这可能遗漏 WAL 内容。
-
-## Docker 备份与升级
+## 首次账号与离线管理
 
 ```bash
-# 日期/版本自行替换为唯一备份名，禁止覆盖旧备份。
-docker compose exec api python -m finance_manager.admin backup /app/backups/before-upgrade.sqlite3
-docker compose cp api:/app/backups/before-upgrade.sqlite3 ./backups/before-upgrade.sqlite3
-# 记录旧镜像 ID，并保留可回滚标签；不要把其输出或 .env 发到公开渠道。
-docker compose images
-# 更换代码/锁文件，之后重建与滚动替换当前单实例。
-docker compose build
-docker compose up -d
-curl --fail http://127.0.0.1:8000/health
+./scripts/manage.sh init
+./scripts/manage.sh user-create void
+./scripts/manage.sh user-list
+./scripts/manage.sh user-reset void
+./scripts/manage.sh user-disable void
+./scripts/manage.sh user-enable void
 ```
 
-备份卷不是离机备份；应按自己的制度把已验证文件加密复制到独立存储，本项目没有创建定时任务。第一次使用命名卷会继承镜像内目录的 UID/GID 10001；复用已有目录时管理员需确认权限。SQLite 应使用本地可靠磁盘，不使用网络共享目录或多副本。
+创建/重设密码只接受交互终端getpass隐藏输入，两次确认；没有密码参数、管道密码或默认密码。不替Void创建真实账号，本次只有独立库中的合成测试用户与授权演示用户。所有网页用户权限相同，各自只拥有自己的账本；离线工具不是公开管理API。
+
+## v1→v2迁移
+
+数据库有user_version及schema_migrations轨迹。启动/`init`发现旧v1时，在相同目录先用SQLite backup API生成`pre-migrate-*.sqlite3`，再在单一事务内添加用户、会话、限流、归属、审计操作者等结构；失败DDL回滚，拒绝高于当前v2的模式。金融记录、UUID、外部键、金额、状态和旧审计不重算，旧操作者保持NULL。
+
+旧账本无归属，迁移后不可被网页用户读取，也不会让首位访客接管。明确查看并分配：
+
+```bash
+./scripts/manage.sh unclaimed-ledgers
+./scripts/manage.sh claim-ledger 旧账本ID 指定用户名
+```
+
+仅可分配尚无归属账本给已有启用用户，不隐式转移已有归属。新建网页账本自动归登录者。
+
+## 一致性备份
+
+```bash
+./scripts/manage.sh backup backups/before-upgrade.sqlite3
+```
+
+SQLite backup API包含已提交WAL，随后integrity_check，拒绝覆盖已有目标，文件0600。不对运行库仅复制主文件。备份含财务、权限及密码哈希，须按敏感资料保管，离机备份由Void自行安排，本项目没有建立自动任务。
 
 ## 离线恢复
 
-**必须先停止所有使用目标数据库的进程**。恢复会在替换前对当前数据库创建 `pre-restore-*.sqlite3` 安全备份，并验证源文件的完整性、外键和模式版本；保留可返回当前状态的路径。`--confirm-stopped` 是管理员对停机状态的确认，程序无法替代停机协调。
-
-本地：停止 uvicorn 后运行：
+先停止所有使用目标库的服务，再执行：
 
 ```bash
-.venv/bin/python -m finance_manager.admin --database data/finance.sqlite3 restore backups/before-upgrade.sqlite3 --confirm-stopped
+./scripts/manage.sh restore backups/before-upgrade.sqlite3 --confirm-stopped
 ```
 
-Docker：
+先验证完整性、外键和v2权限结构，保留当前库的pre-restore安全备份；临时库验证、提交并关闭连接、检查点后原子替换，不丢弃未合并的WAL。恢复主动删除全部会话/登录挑战，防止复活备份时尚有效、后来已撤销的凭据。用户、密码哈希、归属和财务以备份时状态为准，恢复后必须重新登录；若备份比重设密码早，管理员应按安全需要再次重设密码。
 
-```bash
-docker compose stop api
-# 确保 /app/backups 中已有所需备份；此临时容器不启动 API。
-docker compose run --rm --no-deps api python -m finance_manager.admin restore /app/backups/before-upgrade.sqlite3 --confirm-stopped
-docker compose up -d
-curl --fail http://127.0.0.1:8000/health
-```
+当前恢复命令拒绝不匹配模式版本。v1迁移前备份如需回滚，应离线使用匹配v1的旧代码及SQLite backup API恢复到副本，避免让旧程序直接打开新库；不要把未认证的旧版本暴露到服务器。代码回退不等于数据库回退。
 
-恢复失败时不要删卷。离线恢复先验证备份，再保留目标安全备份，用同目录临时文件验证并原子替换数据库；仅在确认停机后删除旧 WAL/SHM。若需要版本回滚，先使用匹配备份模式版本的旧镜像标签/代码，再离线恢复该版本备份；恢复命令拒绝不同版本。不要用旧程序直接打开新模式数据库。
+## 默认库保全事实
 
-## 模式版本与迁移边界
+本次检查发现 `data/finance.sqlite3` 已为v2，mtime为2026-11-17 22:14中国时间；同目录已有22:13:58的v1迁移前备份。两者账本、账户、交易均为0，v2用户也为0。已额外保全至`runtime/safety/`并记录只读观测元数据，没有删除原文件或覆盖用户资料。现有日志和剩余进程不足以确认该次迁移的调用来源，不能声称默认库从未变更。后续验证均指向项目内专属临时库，Git和交付包均排除此保全目录。
 
-`PRAGMA user_version=1`；初始化创建 v1 表及索引，DDL 与版本号在同一事务。对已有非空 v0 数据库初始化前，先生成同目录 `pre-migrate-*.sqlite3` 在线一致性备份；失败时 DDL 回滚。遇到比程序新的版本则拒绝启动。
+## 未来容器
 
-当前只有 v1 的初始化迁移，没有尚不存在的未来迁移逻辑。以后每次迁移需添加明确的 N→N+1 步骤，变更前先在线备份，保留对应旧镜像并增加迁移测试。本阶段不支持把未知第三方 SQLite 模式自动转换成财务账本；请使用 Excel 交换。
-
-## 配置与安全
-
-正式容器必须设置至少 32 位的随机 API_TOKEN，更新 Token 需重启；`.env` 不进入镜像。生产故障日志不应包含 Token 或账单正文。每个请求独立连接，写事务等待最多 10 秒，暂不可用返回 503，可使用同键安全重试。应用用户对卷有写权限但无 root 权限；宿主机、卷及备份管理员仍有权读取全部账目，数据库未做磁盘加密。
+配置移至deploy/，包含Vue构建及单服务同源静态资源、非root、SQLite/备份独立卷、健康检查。只在Void明确说部署后使用，本次没有执行Docker。生产APP_ORIGIN必须HTTPS；首次用户仍通过容器离线管理命令交互建立，不在镜像或环境变量中设置默认账号密码。详细部署需在目标平台重新实际验证。
