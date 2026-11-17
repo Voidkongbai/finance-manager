@@ -62,7 +62,7 @@ cd /Users/void/Documents/Project/finance-manager
 - [界面与业务口径](docs/UI.md) / [Excel格式](docs/EXCEL.md)
 - [安全、配置与官方依据](docs/SECURITY.md) / [API协议](docs/API.md)
 - [迁移、离线用户管理与恢复](docs/OPERATIONS.md)
-- [当前统一验收](docs/AUTH_VALIDATION.md) / [目录与Git开发记录](docs/DEVELOPMENT.md)
+- [当前统一验收](docs/AUTH_VALIDATION.md) / [主管独立复核](docs/INDEPENDENT_REVIEW.md) / [目录与Git开发记录](docs/DEVELOPMENT.md)
 
 会话为8小时、HttpOnly、SameSite=Strict Cookie，生产必须HTTPS/Secure；所有写入还需会话绑定CSRF和可信Origin。登录有数据库持久限流。退出、改密、重设及禁用撤销会话；改密需验证旧密码。API财务和认证响应no-store，不在URL/浏览器存储放认证秘密。没有邮件找回、第三方登录、2FA或账本分享。
 

@@ -1,0 +1,24 @@
+{
+  "date": "2026-11-17",
+  "reviewer": "财务主管",
+  "backend_tests": 81,
+  "frontend_tests": 9,
+  "typecheck": "passed",
+  "production_frontend_build": "passed",
+  "installed_wheel_http": "passed",
+  "browser_checks": [
+    "真实登录A、五种流水及净额1260.00/净支出40.00",
+    "登录会话下Excel导出、预览、文件失效、提交往返",
+    "真实退出、B登录及双向账本/统计/Excel隔离，跨用户清空",
+    "真实改密撤销、旧密码拒绝、新密码登录"
+  ],
+  "refresh_session": "passed",
+  "http_only_session": true,
+  "browser_storage_empty": true,
+  "logout_revocation": 401,
+  "old_user_ui_cleared": true,
+  "test_server_stopped": true,
+  "demo_untouched": true,
+  "docker_executed": false,
+  "remote_deployment": false
+}
