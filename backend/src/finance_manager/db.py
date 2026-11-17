@@ -1,0 +1,178 @@
+"""SQLite 连接、事务、版本化模式及在线一致性备份。"""
+import sqlite3
+from contextlib import contextmanager, closing
+from contextvars import ContextVar
+from datetime import datetime, timezone
+from pathlib import Path
+from uuid import uuid4
+
+SCHEMA_VERSION = 2
+audit_actor = ContextVar("audit_actor", default=None)
+SCHEMA_V1 = """
+CREATE TABLE ledgers (
+ id TEXT PRIMARY KEY, name TEXT NOT NULL, currency TEXT NOT NULL,
+ created_at TEXT NOT NULL
+);
+CREATE TABLE accounts (
+ id TEXT PRIMARY KEY, ledger_id TEXT NOT NULL REFERENCES ledgers(id),
+ external_key TEXT NOT NULL, name TEXT NOT NULL,
+ type TEXT NOT NULL CHECK(type IN ('cash','bank','credit','other')),
+ opening_cents INTEGER NOT NULL CHECK(abs(opening_cents)<=99999999999999),
+ UNIQUE(ledger_id,external_key), UNIQUE(ledger_id,id)
+);
+CREATE TABLE categories (
+ id TEXT PRIMARY KEY, ledger_id TEXT NOT NULL REFERENCES ledgers(id),
+ external_key TEXT NOT NULL, name TEXT NOT NULL,
+ kind TEXT NOT NULL CHECK(kind IN ('income','expense')),
+ UNIQUE(ledger_id,external_key), UNIQUE(ledger_id,id)
+);
+CREATE TABLE transactions (
+ id TEXT PRIMARY KEY, ledger_id TEXT NOT NULL REFERENCES ledgers(id),
+ external_key TEXT NOT NULL, kind TEXT NOT NULL
+ CHECK(kind IN ('income','expense','transfer','repayment','refund')),
+ date TEXT NOT NULL, amount_cents INTEGER NOT NULL
+ CHECK(amount_cents>0 AND amount_cents<=99999999999999),
+ source_account_id TEXT, destination_account_id TEXT, category_id TEXT,
+ refund_of_id TEXT, memo TEXT NOT NULL DEFAULT '',
+ status TEXT NOT NULL CHECK(status IN ('active','void')) DEFAULT 'active',
+ void_reason TEXT NOT NULL DEFAULT '', fingerprint TEXT NOT NULL,
+ created_at TEXT NOT NULL, voided_at TEXT,
+ UNIQUE(ledger_id,external_key), UNIQUE(ledger_id,id),
+ FOREIGN KEY(ledger_id,source_account_id) REFERENCES accounts(ledger_id,id),
+ FOREIGN KEY(ledger_id,destination_account_id) REFERENCES accounts(ledger_id,id),
+ FOREIGN KEY(ledger_id,category_id) REFERENCES categories(ledger_id,id),
+ FOREIGN KEY(ledger_id,refund_of_id) REFERENCES transactions(ledger_id,id),
+ CHECK(source_account_id IS NULL OR destination_account_id IS NULL
+       OR source_account_id<>destination_account_id)
+);
+CREATE INDEX tx_ledger_date ON transactions(ledger_id,status,date,id);
+CREATE INDEX tx_refund ON transactions(ledger_id,refund_of_id,status);
+CREATE INDEX tx_source ON transactions(ledger_id,source_account_id);
+CREATE INDEX tx_destination ON transactions(ledger_id,destination_account_id);
+CREATE INDEX tx_category ON transactions(ledger_id,category_id);
+CREATE TABLE audit_events (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ ledger_id TEXT NOT NULL REFERENCES ledgers(id),
+ entity_id TEXT NOT NULL, action TEXT NOT NULL,
+ detail TEXT NOT NULL, created_at TEXT NOT NULL
+);
+CREATE INDEX audit_ledger ON audit_events(ledger_id,id);
+PRAGMA user_version=1;
+"""
+
+
+MIGRATION_2 = """
+CREATE TABLE users (
+ id TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+ password_hash TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)),
+ credential_version INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL
+);
+ALTER TABLE ledgers ADD COLUMN owner_user_id TEXT REFERENCES users(id);
+CREATE INDEX ledger_owner ON ledgers(owner_user_id);
+ALTER TABLE audit_events ADD COLUMN actor_user_id TEXT REFERENCES users(id);
+CREATE TABLE auth_sessions (
+ token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id),
+ credential_version INTEGER NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL
+);
+CREATE INDEX session_user ON auth_sessions(user_id);
+CREATE INDEX session_expiry ON auth_sessions(expires_at);
+CREATE TABLE login_challenges (token_hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL);
+CREATE TABLE login_attempts (
+ id INTEGER PRIMARY KEY AUTOINCREMENT, ip TEXT NOT NULL, username_key TEXT NOT NULL, occurred_at INTEGER NOT NULL
+);
+CREATE INDEX login_attempt_time ON login_attempts(occurred_at);
+CREATE INDEX login_attempt_pair ON login_attempts(username_key,ip,occurred_at);
+CREATE TABLE security_events (
+ id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT REFERENCES users(id), action TEXT NOT NULL, created_at TEXT NOT NULL
+);
+CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);
+INSERT INTO schema_migrations VALUES(1,strftime('%Y-%m-%dT%H:%M:%SZ','now'));
+INSERT INTO schema_migrations VALUES(2,strftime('%Y-%m-%dT%H:%M:%SZ','now'));
+PRAGMA user_version=2;
+"""
+SCHEMA = SCHEMA_V1 + MIGRATION_2
+
+
+def now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def connect(path: str) -> sqlite3.Connection:
+    connection = sqlite3.connect(path, timeout=10, isolation_level=None)
+    connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA foreign_keys=ON")
+    connection.execute("PRAGMA busy_timeout=10000")
+    return connection
+
+
+def backup(path: str, destination: str) -> str:
+    src = Path(path).resolve()
+    dst = Path(destination).resolve()
+    if not src.is_file() or src == dst:
+        raise ValueError("源数据库必须存在，备份路径须与源不同")
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    # O_EXCL 避免意外覆盖；备份文件默认仅拥有者可读写。
+    import os
+    fd = os.open(dst, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    os.close(fd)
+    try:
+        with closing(sqlite3.connect(src.as_uri() + "?mode=ro", uri=True)) as source:
+            with closing(sqlite3.connect(dst)) as target:
+                source.backup(target)
+                if target.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                    raise ValueError("备份完整性验证失败")
+    except Exception:
+        dst.unlink(missing_ok=True)
+        raise
+    return str(dst)
+
+
+def initialize(path: str):
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    connection = connect(path)
+    target.chmod(0o600)
+    try:
+        version = connection.execute("PRAGMA user_version").fetchone()[0]
+        if version > SCHEMA_VERSION:
+            raise RuntimeError("数据库模式比程序新，拒绝降级打开")
+        if version < SCHEMA_VERSION:
+            if target.stat().st_size:
+                stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+                backup(path, str(target.parent / f"pre-migrate-{stamp}-{uuid4().hex[:8]}.sqlite3"))
+            # executescript 自带隐式提交；显式 BEGIN 保证 DDL 与版本号一起提交。
+            try:
+                migration = SCHEMA if version == 0 else MIGRATION_2
+                connection.executescript("BEGIN IMMEDIATE;\n" + migration + "\nCOMMIT;")
+            except Exception:
+                if connection.in_transaction:
+                    connection.rollback()
+                raise
+        connection.execute("PRAGMA journal_mode=WAL")
+    finally:
+        connection.close()
+
+
+@contextmanager
+def transaction(path: str, *, rollback: bool = False):
+    connection = connect(path)
+    try:
+        connection.execute("BEGIN IMMEDIATE")
+        yield connection
+        connection.rollback() if rollback else connection.commit()
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
+
+
+@contextmanager
+def reading(path: str):
+    connection = connect(path)
+    try:
+        connection.execute("BEGIN")
+        yield connection
+    finally:
+        connection.rollback()
+        connection.close()

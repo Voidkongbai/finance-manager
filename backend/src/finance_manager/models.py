@@ -1,0 +1,110 @@
+"""所有金额均为字符串；拒绝浮点、隐式舍入与不明确的日期。"""
+import re
+from datetime import date
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+MAX_CENTS = 99_999_999_999_999
+CURRENCIES = {"CNY", "USD", "EUR", "GBP", "HKD", "SGD", "AUD", "CAD", "CHF", "NZD"}
+
+
+class DomainError(Exception):
+    def __init__(self, message: str, status: int = 422):
+        self.message, self.status = message, status
+        super().__init__(message)
+
+
+def money(value: str, *, signed: bool = False, zero: bool = False) -> int:
+    pattern = r"-?(0|[1-9][0-9]{0,11})(\.[0-9]{1,2})?" if signed else r"(0|[1-9][0-9]{0,11})(\.[0-9]{1,2})?"
+    if not isinstance(value, str) or not re.fullmatch(pattern, value):
+        raise ValueError("金额须为十进制字符串，最多两位小数及十二位整数")
+    negative = value.startswith("-")
+    parts = value.lstrip("-").split(".")
+    cents = int(parts[0]) * 100 + int((parts[1] if len(parts) == 2 else "").ljust(2, "0"))
+    if cents > MAX_CENTS or (cents == 0 and not zero):
+        raise ValueError("金额须大于零且不超过 999999999999.99")
+    return -cents if negative else cents
+
+
+def display(cents: int) -> str:
+    return f"{'-' if cents < 0 else ''}{abs(cents) // 100}.{abs(cents) % 100:02d}"
+
+
+def safe_text(value: str) -> str:
+    if any(not (c == "\n" or 0x20 <= ord(c) <= 0xD7FF or 0xE000 <= ord(c) <= 0xFFFD or 0x10000 <= ord(c) <= 0x10FFFF)
+           or 0x7F <= ord(c) <= 0x9F for c in value):
+        raise ValueError("文本不可包含控制字符或非法 XML 字符")
+    if value.lstrip().startswith(("=", "+", "-", "@")):
+        raise ValueError("文本不可用 =、+、-、@ 开头（Excel 安全限制）")
+    return value
+
+
+class Input(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
+class LedgerIn(Input):
+    name: str = Field(min_length=1, max_length=100)
+    currency: str = "CNY"
+
+    _text = field_validator("name")(safe_text)
+
+    @field_validator("currency")
+    @classmethod
+    def currency_allowed(cls, value):
+        if value not in CURRENCIES:
+            raise ValueError("仅支持 CNY/USD/EUR/GBP/HKD/SGD/AUD/CAD/CHF/NZD 两位小数币种")
+        return value
+
+
+class Keyed(Input):
+    external_key: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$")
+
+
+class AccountIn(Keyed):
+    name: str = Field(min_length=1, max_length=100)
+    type: Literal["cash", "bank", "credit", "other"] = "bank"
+    opening_balance: str = "0.00"
+    _text = field_validator("name")(safe_text)
+
+    @field_validator("opening_balance")
+    @classmethod
+    def opening_valid(cls, value):
+        return display(money(value, signed=True, zero=True))
+
+
+class CategoryIn(Keyed):
+    name: str = Field(min_length=1, max_length=100)
+    kind: Literal["income", "expense"]
+    _text = field_validator("name")(safe_text)
+
+
+class TransactionIn(Keyed):
+    kind: Literal["income", "expense", "transfer", "repayment", "refund"]
+    date: str
+    amount: str
+    source_account_id: str | None = Field(default=None, min_length=1, max_length=80)
+    destination_account_id: str | None = Field(default=None, min_length=1, max_length=80)
+    category_id: str | None = Field(default=None, min_length=1, max_length=80)
+    refund_of_id: str | None = Field(default=None, min_length=1, max_length=80)
+    memo: str = Field(default="", max_length=1000)
+    _text = field_validator("memo")(safe_text)
+
+    @field_validator("amount")
+    @classmethod
+    def amount_valid(cls, value):
+        return display(money(value))
+
+    @field_validator("date")
+    @classmethod
+    def date_valid(cls, value):
+        if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
+            raise ValueError("日期须为 YYYY-MM-DD")
+        date.fromisoformat(value)
+        return value
+
+
+class VoidIn(Input):
+    reason: str = Field(min_length=1, max_length=500)
+    _text = field_validator("reason")(safe_text)

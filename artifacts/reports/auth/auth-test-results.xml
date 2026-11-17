@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="4" skipped="0" tests="81" time="16.108" timestamp="2026-11-17T22:15:08.832897+08:00" hostname="taohongtudeMacBook-Air.local"><testcase classname="tests.test_demo" name="test_demo_formal_business_permissions_totals_clear_and_rebuild" time="0.516" /><testcase classname="tests.test_demo" name="test_demo_rejects_wrong_path_unmarked_or_linked_database" time="0.002" /><testcase classname="tests.test_excel" name="test_example_dry_run_commit_repeat_round_trip" time="0.226" /><testcase classname="tests.test_excel" name="test_void_history_roundtrip_and_references_out_of_order" time="0.211" /><testcase classname="tests.test_excel" name="test_semantic_error_atomic_rollback_with_sheet_and_row" time="0.180" /><testcase classname="tests.test_excel" name="test_duplicate_conflict_rolls_back_prior_new_rows" time="0.180" /><testcase classname="tests.test_excel" name="test_formulas_and_unsafe_cells_rejected[=1+1]" time="0.185" /><testcase classname="tests.test_excel" name="test_formulas_and_unsafe_cells_rejected[+cmd]" time="0.186" /><testcase classname="tests.test_excel" name="test_formulas_and_unsafe_cells_rejected[@SUM(A1)]" time="0.188" /><testcase classname="tests.test_excel" name="test_formulas_and_unsafe_cells_rejected[-cmd]" time="0.186" /><testcase classname="tests.test_excel" name="test_formulas_and_unsafe_cells_rejected[\tcmd]" time="0.183" /><testcase classname="tests.test_excel" name="test_formulas_and_unsafe_cells_rejected[ =1+1]" time="0.184" /><testcase classname="tests.test_excel" name="test_formula_literal_export_defense" time="0.004" /><testcase classname="tests.test_excel" name="test_invalid_workbook_errors[numeric]" time="0.219" /><testcase classname="tests.test_excel" name="test_invalid_workbook_errors[date]" time="0.192" /><testcase classname="tests.test_excel" name="test_invalid_workbook_errors[sheet]" time="0.190" /><testcase classname="tests.test_excel" name="test_invalid_workbook_errors[header]" time="0.202" /><testcase classname="tests.test_excel" name="test_invalid_workbook_errors[currency]" time="0.186" /><testcase classname="tests.test_excel" name="test_invalid_workbook_errors[status]" time="0.192" /><testcase classname="tests.test_excel" name="test_invalid_workbook_errors[reference]" time="0.189" /><testcase classname="tests.test_excel" name="test_invalid_workbook_errors[active_reason]" time="0.192" /><testcase classname="tests.test_excel" name="test_invalid_workbook_errors[void_reason]" time="0.192" /><testcase classname="tests.test_excel" name="test_invalid_workbook_errors[refund_limit]" time="0.192" /><testcase classname="tests.test_excel" name="test_limits_and_corrupt_files" time="0.192" /><testcase classname="tests.test_excel" name="test_external_links_and_expansion_limit" time="0.181" /><testcase classname="tests.test_excel" name="test_import_source_traceability" time="0.171" /><testcase classname="tests.test_excel" name="test_import_active_refund_cannot_reference_void_expense" time="0.182" /><testcase classname="tests.test_excel" name="test_export_size_cannot_exceed_import_limit" time="0.181" /><testcase classname="tests.test_finance" name="test_opening_balance_and_exact_calculation" time="0.191" /><testcase classname="tests.test_finance" name="test_invalid_amount_rejected[0]" time="0.178" /><testcase classname="tests.test_finance" name="test_invalid_amount_rejected[-0.01]" time="0.184" /><testcase classname="tests.test_finance" name="test_invalid_amount_rejected[1.001]" time="0.177" /><testcase classname="tests.test_finance" name="test_invalid_amount_rejected[NaN]" time="0.175" /><testcase classname="tests.test_finance" name="test_invalid_amount_rejected[Infinity]" time="0.179" /><testcase classname="tests.test_finance" name="test_invalid_amount_rejected[1e2]" time="0.180" /><testcase classname="tests.test_finance" name="test_invalid_amount_rejected[01.00]" time="0.179" /><testcase classname="tests.test_finance" name="test_invalid_amount_rejected[1000000000000.00]" time="0.179" /><testcase classname="tests.test_finance" name="test_invalid_amount_rejected[ 1]" time="0.179" /><testcase classname="tests.test_finance" name="test_invalid_amount_rejected[1.2]" time="0.179" /><testcase classname="tests.test_finance" name="test_invalid_amount_rejected[1]" time="0.177" /><testcase classname="tests.test_finance" name="test_invalid_amount_rejected[None]" time="0.177" /><testcase classname="tests.test_finance" name="test_invalid_amount_rejected[True]" time="0.177" /><testcase classname="tests.test_finance" name="test_invalid_date[2026-02-30]" time="0.180" /><testcase classname="tests.test_finance" name="test_invalid_date[2026-1-01]" time="0.175" /><testcase classname="tests.test_finance" name="test_invalid_date[2026-01-01T00:00:00Z]" time="0.176" /><testcase classname="tests.test_finance" name="test_invalid_date[bad]" time="0.178" /><testcase classname="tests.test_finance" name="test_transfer_repayment_conservation_and_statistics" time="0.190" /><testcase classname="tests.test_finance" name="test_book_isolation_and_category_type" time="0.196" /><testcase classname="tests.test_finance" name="test_refund_limits_dates_void_and_idempotency" time="0.212" /><testcase classname="tests.test_finance" name="test_refund_not_income_or_transfer" time="0.186" /><testcase classname="tests.test_finance" name="test_statistics_inclusive_dates_refund_month_and_filters" time="0.203" /><testcase classname="tests.test_finance" name="test_entity_and_transaction_idempotency" time="0.190" /><testcase classname="tests.test_finance" name="test_auth_startup_and_no_input_leak" time="0.170" /><testcase classname="tests.test_finance" name="test_concurrent_refunds_serialized" time="0.184" /><testcase classname="tests.test_finance" name="test_empty_reference_rejected[source_account_id]" time="0.176" /><testcase classname="tests.test_finance" name="test_empty_reference_rejected[destination_account_id]" time="0.178" /><testcase classname="tests.test_finance" name="test_empty_reference_rejected[category_id]" time="0.182" /><testcase classname="tests.test_finance" name="test_empty_reference_rejected[refund_of_id]" time="0.176" /><testcase classname="tests.test_finance" name="test_full_refund_and_void_refund_reopens_limit" time="0.193" /><testcase classname="tests.test_finance" name="test_unsafe_xml_text_rejected[bad\x00name]" time="0.164" /><testcase classname="tests.test_finance" name="test_unsafe_xml_text_rejected[bad\uffffname]" time="0.162" /><testcase classname="tests.test_finance" name="test_unsafe_xml_text_rejected[bad\ud800name]" time="0.163" /><testcase classname="tests.test_finance" name="test_unsafe_xml_text_rejected[bad\x7fname]" time="0.163" /><testcase classname="tests.test_finance" name="test_regular_request_body_limit" time="0.160" /><testcase classname="tests.test_security" name="test_password_hash_policy_random_salts_and_unicode" time="0.300" /><testcase classname="tests.test_security" name="test_login_generic_errors_persistent_limiter_and_expiry" time="0.638" /><testcase classname="tests.test_security" name="test_cookie_flags_rotation_hash_storage_expiry_logout[False]" time="0.161"><failure message="AssertionError: assert ('strict,' == 'strict'&#10;  &#10;  - strict&#10;  + strict,&#10;  ?       +)">tmp_path = PosixPath('/Users/void/Documents/Project/finance-manager/.test-tmp/test_cookie_flags_rotation_has0')
+secure = False
+monkeypatch = &lt;_pytest.monkeypatch.MonkeyPatch object at 0x10bffe580&gt;
+
+    @pytest.mark.parametrize('secure',[False,True])
+    def test_cookie_flags_rotation_hash_storage_expiry_logout(tmp_path,secure,monkeypatch):
+        path=tmp_path/'sessions.db'
+        with new_client(path,secure) as c:
+            password=secrets.token_urlsafe(24);security.create_user(str(path),'session-user',password)
+            first=sign_in(c,'session-user',password)
+            name='__Host-fm_session' if secure else 'fm_session'
+            jar=SimpleCookie();jar.load(first.headers['set-cookie'])
+            attrs=jar[name]
+            assert bool(attrs['httponly'])
+            assert bool(attrs['secure'])==secure
+&gt;           assert attrs['samesite'].lower()=='strict' and attrs['path']=='/' and not attrs['domain']
+E           AssertionError: assert ('strict,' == 'strict'
+E             
+E             - strict
+E             + strict,
+E             ?       +)
+
+tests/test_security.py:66: AssertionError</failure></testcase><testcase classname="tests.test_security" name="test_cookie_flags_rotation_hash_storage_expiry_logout[True]" time="0.159"><failure message="KeyError: '__Host-fm_session'">tmp_path = PosixPath('/Users/void/Documents/Project/finance-manager/.test-tmp/test_cookie_flags_rotation_has1')
+secure = True
+monkeypatch = &lt;_pytest.monkeypatch.MonkeyPatch object at 0x10c0caa50&gt;
+
+    @pytest.mark.parametrize('secure',[False,True])
+    def test_cookie_flags_rotation_hash_storage_expiry_logout(tmp_path,secure,monkeypatch):
+        path=tmp_path/'sessions.db'
+        with new_client(path,secure) as c:
+            password=secrets.token_urlsafe(24);security.create_user(str(path),'session-user',password)
+            first=sign_in(c,'session-user',password)
+            name='__Host-fm_session' if secure else 'fm_session'
+            jar=SimpleCookie();jar.load(first.headers['set-cookie'])
+&gt;           attrs=jar[name]
+                  ^^^^^^^^^
+E           KeyError: '__Host-fm_session'
+
+tests/test_security.py:63: KeyError</failure></testcase><testcase classname="tests.test_security" name="test_csrf_login_session_origin_host_forwarded_and_cache" time="0.207" /><testcase classname="tests.test_security" name="test_all_financial_resources_are_per_user" time="0.379" /><testcase classname="tests.test_security" name="test_password_change_reset_disable_revoke_every_session" time="1.098" /><testcase classname="tests.test_security" name="test_legacy_migration_backup_claim_preserves_finance_and_restore" time="0.182"><failure message="AssertionError: assert 503 == 401&#10; +  where 503 = &lt;Response [503 Service Unavailable]&gt;.status_code&#10; +    where &lt;Response [503 Service Unavailable]&gt; = get('/api/ledgers')&#10; +      where get = &lt;starlette.testclient.TestClient object at 0x10be042b0&gt;.get">tmp_path = PosixPath('/Users/void/Documents/Project/finance-manager/.test-tmp/test_legacy_migration_backup_c0')
+
+    def test_legacy_migration_backup_claim_preserves_finance_and_restore(tmp_path):
+        path=tmp_path/'legacy-v1.db'
+        with sqlite3.connect(path) as c:
+            c.executescript(db.SCHEMA_V1)
+            c.execute("INSERT INTO ledgers VALUES('legacy','旧账本','CNY','2026-01-01')")
+            c.execute("INSERT INTO accounts VALUES('account','legacy','bank','旧账户','bank',100001)")
+            c.execute("INSERT INTO audit_events(ledger_id,entity_id,action,detail,created_at) VALUES('legacy','legacy','legacy.audit','{}','2026-01-01')")
+        db.initialize(str(path));backups=list(tmp_path.glob('pre-migrate-*.sqlite3'))
+        assert len(backups)==1
+        with sqlite3.connect(backups[0]) as c:
+            assert c.execute('PRAGMA user_version').fetchone()[0]==1
+            assert c.execute('SELECT opening_cents FROM accounts').fetchone()[0]==100001
+        with new_client(path) as c:
+            password=secrets.token_urlsafe(24);security.create_user(str(path),'owner-user',password);sign_in(c,'owner-user',password)
+            assert c.get('/api/ledgers').json()==[]
+            assert c.get('/api/ledgers/legacy').status_code==404
+            security.claim_ledger(str(path),'legacy','owner-user')
+            assert c.get('/api/ledgers/legacy/balances').json()['net_balance']=='1000.01'
+            assert c.get('/api/ledgers/legacy/audit').json()['items'][0]['actor_user_id'] is None
+            with pytest.raises(ValueError):security.claim_ledger(str(path),'legacy','owner-user')
+            saved=tmp_path/'v2-backup.sqlite3';db.backup(str(path),str(saved))
+            post(c,'/api/ledgers',{'name':'备份后'})
+            restore(str(path),str(saved))
+&gt;           assert c.get('/api/ledgers').status_code==401
+E           AssertionError: assert 503 == 401
+E            +  where 503 = &lt;Response [503 Service Unavailable]&gt;.status_code
+E            +    where &lt;Response [503 Service Unavailable]&gt; = get('/api/ledgers')
+E            +      where get = &lt;starlette.testclient.TestClient object at 0x10be042b0&gt;.get
+
+tests/test_security.py:189: AssertionError</failure></testcase><testcase classname="tests.test_security" name="test_migration_failure_is_atomic_and_keeps_backup" time="0.005" /><testcase classname="tests.test_security" name="test_offline_admin_getpass_and_no_password_arguments" time="0.080" /><testcase classname="tests.test_storage" name="test_backup_restore_preserves_audit_and_money" time="0.194"><failure message="AssertionError: assert 503 == 401&#10; +  where 503 = &lt;Response [503 Service Unavailable]&gt;.status_code&#10; +    where &lt;Response [503 Service Unavailable]&gt; = get('/api/ledgers')&#10; +      where get = &lt;starlette.testclient.TestClient object at 0x10be06ea0&gt;.get">client = &lt;starlette.testclient.TestClient object at 0x10be06ea0&gt;
+book = {'ledger': {'id': '65557c09-6f5d-4b94-a68e-c1cb451d1e4b', 'name': '测试账本', 'currency': 'CNY', 'created_at': '2026-11-17...68e-c1cb451d1e4b', 'bank': '4aa3a031-afc6-47f8-af09-7097e9a7c25d', 'cash': '2f59cf2e-5e71-4532-929e-630a814785dc', ...}
+tmp_path = PosixPath('/Users/void/Documents/Project/finance-manager/.test-tmp/test_backup_restore_preserves_0')
+
+    def test_backup_restore_preserves_audit_and_money(client, book, tmp_path):
+        saved = tmp_path / 'backup.sqlite3'
+        assert db.backup(client.database_path, str(saved)) == str(saved)
+        validate(saved)
+        with pytest.raises(FileExistsError):
+            db.backup(client.database_path, str(saved))
+        post(client, '/api/ledgers', {'name': '备份后新增'})
+        assert len(client.get('/api/ledgers').json()) == 2
+        # TestClient 各请求之间均关闭 DB 连接，模拟维护停机窗口。
+        safety = restore(client.database_path, str(saved))
+        assert safety and Path(safety).exists()
+&gt;       assert client.get('/api/ledgers').status_code == 401
+E       AssertionError: assert 503 == 401
+E        +  where 503 = &lt;Response [503 Service Unavailable]&gt;.status_code
+E        +    where &lt;Response [503 Service Unavailable]&gt; = get('/api/ledgers')
+E        +      where get = &lt;starlette.testclient.TestClient object at 0x10be06ea0&gt;.get
+
+tests/test_storage.py:24: AssertionError</failure></testcase><testcase classname="tests.test_storage" name="test_migration_backup_and_refuse_newer_database" time="0.003" /><testcase classname="tests.test_storage" name="test_restore_rejects_corrupt_or_wrong_version_before_touching_target" time="0.003" /><testcase classname="tests.test_storage" name="test_admin_cli" time="0.648" /><testcase classname="tests.test_ui" name="test_ui_shell_assets_and_security" time="0.187" /><testcase classname="tests.test_ui" name="test_ui_public_shell_cannot_bypass_token" time="0.012" /><testcase classname="tests.test_ui" name="test_ui_can_run_outside_source_working_directory" time="0.010" /></testsuite></testsuites>

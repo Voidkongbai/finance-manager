@@ -1,0 +1,37 @@
+{
+  "date": "2026-11-17",
+  "surface": "挂载内置浏览器",
+  "server": "127.0.0.1:18742，独立 .ui-review/browser.sqlite3 合成库",
+  "checks": [
+    "中文账本、银行卡/现金/信用卡、收入/支出分类创建",
+    "收入500.00、支出50.00、还款100.00、退款10.00、转账25.00，净额1260.00，净支出40.00",
+    "从支出行发起退款，日期和类型筛选，退款发生日的净支出为-10.00",
+    "服务器已保存但响应丢失：当前页重试复用同键，仅记录一次0.10支出",
+    "作废需原因和明确勾选，作废恢复余额，有效退款阻止作废原支出",
+    "Excel导出、新账本预览不落库、换文件清除预览、显式提交，余额统计往返一致",
+    "Excel非法金额展示流水第4行，失败时禁止提交",
+    "名称作为文字显示，img/onerror样例没有生成img节点",
+    "旧账本账户响应人为延迟，切换后旧数据未回写；表单、币种、预览与文件清空",
+    "21笔通过UI录入的合成流水，20+1两页及前后翻页正确",
+    "客户端401处理、密码框清空、localStorage/sessionStorage为空，模板/示例/导出均携带内存认证头"
+  ],
+  "auth_method": "客户端认证及下载使用受控fetch假密钥门禁；真实生产Token的401和认证创建由后端回归及独立wheel HTTP验证",
+  "download_method": "真实取得XLSX Blob并核对文件名；认证测试拦截保存点击避免写宿主下载目录，无密钥模式另实际点击模板和导出按钮；未核验宿主保存位置",
+  "desktop": {"width": 1280, "height": 720, "page_horizontal_overflow": false},
+  "narrow": {
+    "width": 390,
+    "method": "相同HTML/CSS/JS在浏览器390px真实子视口中渲染，非物理手机",
+    "views": ["overview", "transactions", "accounts", "categories", "excel"],
+    "all_views_page_scroll_width": 390,
+    "page_horizontal_overflow": false,
+    "form_columns": 1,
+    "screenshot": "390x700顶端预览"
+  },
+  "ui_resource_origins": ["http://127.0.0.1:18742"],
+  "server_stopped": true,
+  "server_process_exit_code": 143,
+  "process_absent_and_port_closed_verified": true,
+  "docker_run_in_this_task": false,
+  "remote_deployment": false,
+  "limitations": ["未做物理手机或其他浏览器内核验收", "未验证当前UI Docker镜像", "未保存宿主下载位置"]
+}

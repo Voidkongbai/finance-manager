@@ -1,0 +1,8 @@
+{
+  "installed_wheel_production_http": "passed",
+  "health": 200,
+  "unauthorized": 401,
+  "authenticated_create_ledger": 201,
+  "server_exit_code": -15,
+  "server_stopped": true
+}

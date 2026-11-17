@@ -1,0 +1,10 @@
+*
+!Dockerfile
+!requirements.lock
+!finance_manager/
+!finance_manager/*.py
+finance_manager/__pycache__/
+!finance_manager/static/
+!finance_manager/static/*.html
+!finance_manager/static/*.css
+!finance_manager/static/*.js

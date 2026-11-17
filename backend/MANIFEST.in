@@ -1,0 +1,3 @@
+include pyproject.toml requirements.lock requirements-test.lock
+recursive-include src/finance_manager/static *
+recursive-include tests *.py
