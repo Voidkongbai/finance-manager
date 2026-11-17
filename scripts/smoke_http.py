@@ -1,78 +1,69 @@
-"""验证已安装 wheel 的生产依赖及真实 HTTP，结束必停进程，不留下常驻服务。"""
+"""在已安装wheel中创建随机合成用户，验证实际Cookie/CSRF/静态资源并停服务。"""
 import argparse
+from http.cookiejar import CookieJar
 import json
 import os
 from pathlib import Path
-from queue import Empty, Queue
+from queue import Queue, Empty
 import re
 import secrets
+import socket
 import subprocess
-import sys
 import tempfile
 from threading import Thread
 from urllib.error import HTTPError
-from urllib.request import Request, urlopen
+from urllib.request import HTTPCookieProcessor, Request, build_opener, urlopen
 
 
 def main():
-    root = Path(__file__).resolve().parent.parent
-    parser = argparse.ArgumentParser()
-    parser.add_argument('--python', default=str(root / '.verify-venv/bin/python'))
-    args = parser.parse_args()
-    temp_root = root / '.smoke-tmp'
-    temp_root.mkdir(exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=temp_root) as temporary:
-        environment = {**os.environ, 'APP_MODE': 'production', 'DATABASE_PATH': str(Path(temporary) / 'smoke.sqlite3'), 'API_TOKEN': secrets.token_urlsafe(32)}
-        # -I + 工作目录位于临时目录，避免意外从项目源码导入。
-        process = subprocess.Popen([args.python, '-I', '-m', 'uvicorn', 'finance_manager.api:app', '--host', '127.0.0.1', '--port', '0', '--workers', '1', '--no-access-log'],
-                                   cwd=temporary, env=environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        ready = Queue()
-        def read_logs():
+    root=Path(__file__).resolve().parent.parent
+    parser=argparse.ArgumentParser();parser.add_argument('--python',default=str(root/'.verify-venv/bin/python'));args=parser.parse_args()
+    folder=root/'runtime'/'package-smoke';folder.mkdir(parents=True,exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=folder) as temp:
+        path=Path(temp)/'smoke.sqlite3';password=secrets.token_urlsafe(24)
+        bootstrap="import sys;from finance_manager import db,security;db.initialize(sys.argv[1]);security.create_user(sys.argv[1],'smoke-user',sys.stdin.read())"
+        subprocess.run([args.python,'-I','-c',bootstrap,str(path)],input=password,text=True,capture_output=True,check=True)
+        with socket.socket() as sock:sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
+        base=f'http://127.0.0.1:{port}'
+        env={**os.environ,'DATABASE_PATH':str(path),'APP_MODE':'development','APP_ORIGIN':base}
+        process=subprocess.Popen([args.python,'-I','-m','uvicorn','finance_manager.api:app','--host','127.0.0.1','--port',str(port),'--workers','1','--no-access-log','--no-proxy-headers'],cwd=temp,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
+        ready=Queue()
+        def watch():
             for line in process.stdout:
-                match = re.search(r'Uvicorn running on http://127\.0\.0\.1:(\d+)', line)
-                if match:
-                    ready.put(int(match.group(1)))
-            ready.put(None)
-        reader = Thread(target=read_logs, daemon=True)
-        reader.start()
+                if 'Uvicorn running on' in line:ready.put(True)
+            ready.put(False)
+        reader=Thread(target=watch,daemon=True);reader.start()
         try:
-            try:
-                port = ready.get(timeout=15)
-            except Empty as exc:
-                raise RuntimeError('临时 API 未在 15 秒内就绪') from exc
-            if port is None:
-                raise RuntimeError('临时 API 启动失败')
-            base = f'http://127.0.0.1:{port}'
-            with urlopen(base + '/health', timeout=5) as response:
-                assert json.load(response)['status'] == 'ok'
-            for asset in ('/', '/static/app.js', '/static/app.css'):
-                with urlopen(base + asset, timeout=5) as response:
-                    assert response.status == 200
-                    assert len(response.read()) > 1000
-            try:
-                urlopen(base + '/api/ledgers', timeout=5)
-                raise AssertionError('缺失认证未被拒绝')
-            except HTTPError as exc:
-                assert exc.code == 401
-            request = Request(base + '/api/ledgers', data=json.dumps({'name': '安装包合成验证'}).encode(),
-                              headers={'Content-Type': 'application/json', 'Authorization': 'Bearer ' + environment['API_TOKEN']})
-            with urlopen(request, timeout=5) as response:
-                assert response.status == 201
-                assert json.load(response)['currency'] == 'CNY'
-            report = {'installed_wheel_production_http': 'passed', 'health': 200, 'unauthorized': 401, 'authenticated_create_ledger': 201, 'ui_shell_and_static_assets': 'passed'}
+            try:started=ready.get(timeout=15)
+            except Empty as exc:raise RuntimeError('安装包临时服务未就绪') from exc
+            assert started,'安装包启动失败'
+            with urlopen(base+'/health',timeout=5) as response:assert json.load(response)['schema_version']==2
+            with urlopen(base+'/',timeout=5) as response:html=response.read().decode();assert '账与本' in html
+            paths=re.findall(r'(?:src|href)="(/static/[^\"]+)"',html);assert len(paths)>=2
+            for asset in paths:
+                with urlopen(base+asset,timeout=5) as response:assert response.status==200 and len(response.read())>100
+            try:urlopen(base+'/api/ledgers',timeout=5);raise AssertionError('匿名请求不应成功')
+            except HTTPError as error:assert error.code==401
+            opener=build_opener(HTTPCookieProcessor(CookieJar()))
+            def get(path):
+                with opener.open(base+path,timeout=5) as response:return json.load(response)
+            def post(path,data,csrf):
+                request=Request(base+path,data=json.dumps(data).encode(),headers={'Content-Type':'application/json','Origin':base,'X-CSRF-Token':csrf})
+                with opener.open(request,timeout=5) as response:return response.status,json.load(response)
+            pre=get('/api/auth/csrf');status,session=post('/api/auth/login',{'username':'smoke-user','password':password},pre['csrf_token']);assert status==200
+            status,book=post('/api/ledgers',{'name':'安装包合成验证'},session['csrf_token']);assert status==201
+            assert book['owner_user_id']==session['user']['id']
+            post('/api/auth/logout',{},session['csrf_token'])
+            try:get('/api/ledgers');raise AssertionError('退出后不应成功')
+            except HTTPError as error:assert error.code==401
+            report={'installed_wheel':'passed','ui_root_and_assets':'passed','schema_version':2,'anonymous':401,'real_cookie_login':200,'csrf_create_private_ledger':201,'logout_revocation':401}
         finally:
             process.terminate()
-            try:
-                process.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait(timeout=5)
-            reader.join(timeout=2)
-            process.stdout.close()
-        report['server_exit_code'] = process.returncode
-        report['server_stopped'] = process.poll() is not None
-        print(json.dumps(report, ensure_ascii=False, indent=2))
+            try:process.wait(timeout=10)
+            except subprocess.TimeoutExpired:process.kill();process.wait(timeout=5)
+            reader.join(timeout=2);process.stdout.close()
+        report.update(server_exit_code=process.returncode,server_stopped=process.poll() is not None)
+        print(json.dumps(report,ensure_ascii=False,indent=2))
 
 
-if __name__ == '__main__':
-    main()
+if __name__=='__main__':main()

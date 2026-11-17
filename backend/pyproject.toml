@@ -24,7 +24,7 @@ include = ["finance_manager*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-q --basetemp=../runtime/test-tmp"
+addopts = "-q"
 pythonpath = ["src"]
 
 [tool.setuptools.package-data]

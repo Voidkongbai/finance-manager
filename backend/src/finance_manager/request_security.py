@@ -29,4 +29,6 @@ class RequestSecurityMiddleware:
             return await JSONResponse({'detail':'不允许的站点Host'}, status_code=403)(scope, receive, protected)
         if api and ((origin is not None and origin != self.config.origin) or fetch_site == 'cross-site'):
             return await JSONResponse({'detail':'拒绝跨源请求'}, status_code=403)(scope, receive, protected)
+        if scope['path'].startswith('/static/') and scope['path'].lower().endswith('.html'):
+            return await JSONResponse({'detail':'页面请从根入口访问'},status_code=403)(scope,receive,protected)
         return await self.app(scope, receive, protected)

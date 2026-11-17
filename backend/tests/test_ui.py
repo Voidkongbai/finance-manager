@@ -13,12 +13,14 @@ def test_ui_shell_assets_and_security(client):
     assert "script-src 'self'" in response.headers['content-security-policy']
     assert 'frame-ancestors' in response.headers['content-security-policy']
     paths = re.findall(r'(?:src|href)="(/static/[^\"]+)"', response.text)
-    assert paths == ['/static/app.css', '/static/app.js']
+    assert any(path.endswith('.css') for path in paths)
+    assert any(path.endswith('.js') for path in paths)
     for path in paths:
         asset = client.get(path)
         assert asset.status_code == 200
         assert len(asset.content) > 1000
     assert client.get('/static/missing.js').status_code == 404
+    assert client.get('/static/index.html').status_code == 403
     assert client.get('/docs').status_code == 200
     assert client.get('/openapi.json').status_code == 200
 
@@ -26,7 +28,7 @@ def test_ui_shell_assets_and_security(client):
 def test_ui_public_shell_cannot_bypass_token(tmp_path):
     with TestClient(create_app(str(tmp_path / 'ui.db'), mode='production', public_origin='https://localhost:8000'), base_url='https://localhost:8000') as c:
         assert c.get('/').status_code == 200
-        assert c.get('/static/app.js').status_code == 200
+        assert any('/static/assets/' in value for value in re.findall(r'(?:src|href)="([^"]+)"', c.get('/').text))
         assert c.get('/api/ledgers').status_code == 401
         assert 'test-only-' not in c.get('/').text
 
@@ -35,5 +37,6 @@ def test_ui_can_run_outside_source_working_directory(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     with TestClient(create_app(str(tmp_path / 'relocated.db'), mode='development', public_origin='http://localhost:8000'), base_url='http://localhost:8000') as c:
         assert c.get('/').status_code == 200
-        assert c.get('/static/app.js').status_code == 200
-        assert c.get('/static/app.css').status_code == 200
+        assert any('/static/assets/' in value for value in re.findall(r'(?:src|href)="([^"]+)"', c.get('/').text))
+        for path in re.findall(r'(?:src|href)="(/static/[^"]+)"', c.get('/').text):
+            assert c.get(path).status_code == 200

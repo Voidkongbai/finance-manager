@@ -1,12 +1,14 @@
 services:
   api:
-    build: .
-    image: finance-manager:0.1.0
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: finance-manager:0.2.0
     init: true
     restart: unless-stopped
     environment:
       APP_MODE: production
-      API_TOKEN: ${API_TOKEN:?请在 .env 中设置至少32字符的随机 API_TOKEN}
+      APP_ORIGIN: ${APP_ORIGIN:?未来生产部署须设置明确HTTPS站点来源}
       DATABASE_PATH: /app/data/finance.sqlite3
     ports:
       - "127.0.0.1:8000:8000"
@@ -16,11 +18,8 @@ services:
     read_only: true
     tmpfs:
       - /tmp:size=64m,mode=1777
-    cap_drop:
-      - ALL
-    security_opt:
-      - no-new-privileges:true
-    stop_grace_period: 30s
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
 volumes:
   finance_data:
   finance_backups:

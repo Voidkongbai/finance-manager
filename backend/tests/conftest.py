@@ -1,8 +1,14 @@
 import pytest
+from pathlib import Path
 import secrets
 from finance_manager import security
 from fastapi.testclient import TestClient
 from finance_manager.api import create_app
+
+
+def pytest_configure(config):
+    if config.option.basetemp is None:
+        config.option.basetemp = str(Path(__file__).resolve().parents[2] / 'runtime' / 'test-tmp')
 
 
 @pytest.fixture

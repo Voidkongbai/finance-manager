@@ -1,0 +1,16 @@
+**
+!frontend/
+!frontend/package.json
+!frontend/package-lock.json
+!frontend/index.html
+!frontend/tsconfig.json
+!frontend/vite.config.ts
+!frontend/src/
+!frontend/src/**
+!backend/
+!backend/requirements.lock
+!backend/src/
+!backend/src/finance_manager/
+!backend/src/finance_manager/**
+backend/src/finance_manager/__pycache__/
+backend/src/finance_manager/static/
