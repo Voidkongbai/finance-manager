@@ -30,6 +30,8 @@
 | GET /excel/template?example=true、/excel/export | 模板/合成示例/导出 |
 | POST /excel/import?dry_run=true或false | multipart file，先预览再显式提交 |
 
+跨账本收支可用 `GET /api/statistics`。省略 `ledger_id` 时统计当前用户全部账本，也可重复传入 `ledger_id` 指定账本。支持相同的日期范围。返回账本数量及各币种的合计、月份和分类数据，同币种内同名且同收支类型的分类合并。任何指定账本无权访问时返回 404。
+
 流水过滤start_date、end_date、kind、account_id、category_id、status=active/void/all；分页limit为1..200、offset≥0。起止日期均包含。排序默认 `sort=oldest`，查看最新流水可使用 `sort=newest`。
 
 金额字符串例如`"12.30"`，内部整数分；income要求destination_account_id和收入category_id，expense要求source_account_id和支出category_id，transfer/repayment要求不同的转出/转入账户且无分类（还款目标信用卡），refund要求destination_account_id、有效原支出refund_of_id，可省略分类自动继承。账户及引用都必须属于当前账本。自动external_key由网页生成；同键同规范内容返回created:false，异内容409。

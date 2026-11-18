@@ -71,9 +71,16 @@ export interface Totals {
   net_income: Money
 }
 export interface Statistics {
+  currency: string
+  start_date: string | null
+  end_date: string | null
   total: Totals
   months: (Totals & { month: string })[]
   categories: (Totals & { category_id: string; name: string; kind: 'income' | 'expense' })[]
+}
+export interface CombinedStatistics {
+  ledger_count: number
+  groups: (Statistics & { ledger_count: number })[]
 }
 export interface ImportResult {
   dry_run: boolean

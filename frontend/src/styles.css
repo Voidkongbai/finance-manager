@@ -1736,3 +1736,49 @@ meter[data-color='expense']::-moz-meter-bar {
     font-size: 16px;
   }
 }
+
+.statistics-legend {
+  font-size: 16px;
+  font-weight: 650;
+}
+.ledger-filter-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.ledger-filter-actions .hint {
+  margin-right: 5px;
+}
+.statistics-ledgers {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr));
+  gap: 8px;
+}
+.statistics-ledgers label {
+  min-height: 42px;
+  align-items: center;
+  background: #f5f5ee;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 6px 10px;
+  cursor: pointer;
+}
+.statistics-ledgers input {
+  margin: 0;
+  accent-color: var(--green);
+}
+.statistics-ledgers label span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.statistics-filters .range-panel {
+  background: #f6f5ef;
+  margin-top: 16px;
+  margin-bottom: 0;
+}
+.statistics-group + .statistics-group {
+  margin-top: 24px;
+}

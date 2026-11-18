@@ -213,6 +213,15 @@ def create_app(database_path=None, mode=None, public_origin=None):
         with db.reading(path) as c:
             return service.balances(c, ledger_id, str(as_of) if as_of else None)
 
+    @app.get("/api/statistics", dependencies=auth, tags=["统计"])
+    def combined_statistics(request: Request, ledger_id: Annotated[list[str] | None, Query()] = None,
+                            start_date: date | None = None, end_date: date | None = None):
+        start, end = range_valid(start_date, end_date)
+        with db.reading(path) as connection:
+            return service.combined_statistics(
+                connection, request.state.user["id"], ledger_id, start, end
+            )
+
     @app.get("/api/ledgers/{ledger_id}/statistics", dependencies=auth, tags=["统计"])
     def statistics(ledger_id: str, start_date: date | None = None, end_date: date | None = None):
         start, end = range_valid(start_date, end_date)

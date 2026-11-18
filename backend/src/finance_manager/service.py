@@ -206,30 +206,96 @@ def balances(c, ledger_id, as_of=None):
 
 def statistics(c, ledger_id, start_date=None, end_date=None):
     book = ledger(c, ledger_id)
-    sql, args = "SELECT * FROM transactions WHERE ledger_id=? AND status='active'", [ledger_id]
+    return _statistics(c, [book], start_date, end_date)
+
+
+def combined_statistics(c, user_id, ledger_ids, start_date=None, end_date=None):
+    owned = c.execute(
+        "SELECT id,currency FROM ledgers WHERE owner_user_id=? ORDER BY id", (user_id,)
+    ).fetchall()
+    if ledger_ids is not None:
+        requested = set(ledger_ids)
+        owned = [book for book in owned if book["id"] in requested]
+        if len(owned) != len(requested):
+            raise DomainError("账本不存在或无权访问", 404)
+
+    by_currency = {}
+    for book in owned:
+        by_currency.setdefault(book["currency"], []).append(book)
+
+    groups = [
+        {
+            "ledger_count": len(books),
+            **_statistics(c, books, start_date, end_date, merge_categories=True),
+        }
+        for _, books in sorted(by_currency.items())
+    ]
+    return {"ledger_count": len(owned), "groups": groups}
+
+
+def _statistics(c, books, start_date, end_date, *, merge_categories=False):
+    sql = """
+        SELECT t.kind, t.amount_cents, t.date, c.id AS category_id,
+               c.name AS category_name, c.kind AS category_kind, c.external_key
+        FROM transactions AS t
+        JOIN categories AS c ON c.id=t.category_id AND c.ledger_id=t.ledger_id
+        WHERE t.ledger_id=? AND t.status='active'
+          AND t.kind IN ('income', 'expense', 'refund')
+    """
+    dates = []
     if start_date:
-        sql += " AND date>=?"
-        args.append(start_date)
+        sql += " AND t.date>=?"
+        dates.append(start_date)
     if end_date:
-        sql += " AND date<=?"
-        args.append(end_date)
-    categories = {row["id"]: dict(row) for row in c.execute("SELECT * FROM categories WHERE ledger_id=?", (ledger_id,))}
+        sql += " AND t.date<=?"
+        dates.append(end_date)
+
+    metrics = {"income": "income", "expense": "gross_expense", "refund": "refunds"}
+
     def empty():
         return {"income": 0, "gross_expense": 0, "refunds": 0}
-    total, months, by_category = empty(), {}, {}
-    for row in c.execute(sql, args):
-        metric = {"income": "income", "expense": "gross_expense", "refund": "refunds"}.get(row["kind"])
-        if metric is None:
-            continue
-        groups = (total, months.setdefault(row["date"][:7], empty()), by_category.setdefault(row["category_id"], empty()))
-        for group in groups:
-            group[metric] += row["amount_cents"]
+
     def output(group):
-        return {**{key: display(value) for key, value in group.items()},
-                "net_expense": display(group["gross_expense"] - group["refunds"]),
-                "net_income": display(group["income"] - group["gross_expense"] + group["refunds"])}
-    return {"currency": book["currency"], "start_date": start_date, "end_date": end_date,
-            "total": output(total),
-            "months": [{"month": key, **output(months[key])} for key in sorted(months)],
-            "categories": [{"category_id": key, "name": categories[key]["name"], "kind": categories[key]["kind"], **output(by_category[key])}
-                           for key in sorted(by_category, key=lambda k: categories[k]["external_key"])]}
+        net_expense = group["gross_expense"] - group["refunds"]
+        return {
+            **{key: display(value) for key, value in group.items()},
+            "net_expense": display(net_expense),
+            "net_income": display(group["income"] - net_expense),
+        }
+
+    total, months, categories, category_info = empty(), {}, {}, {}
+    for book in books:
+        for row in c.execute(sql, (book["id"], *dates)):
+            key = row["category_id"]
+            if merge_categories:
+                key = (row["category_kind"], row["category_name"])
+            if key not in category_info:
+                category_info[key] = row
+            if key not in categories:
+                categories[key] = empty()
+            month = row["date"][:7]
+            if month not in months:
+                months[month] = empty()
+            metric = metrics[row["kind"]]
+            for group in (total, months[month], categories[key]):
+                group[metric] += row["amount_cents"]
+
+    keys = sorted(categories) if merge_categories else sorted(
+        categories, key=lambda key: category_info[key]["external_key"]
+    )
+    return {
+        "currency": books[0]["currency"],
+        "start_date": start_date,
+        "end_date": end_date,
+        "total": output(total),
+        "months": [{"month": month, **output(months[month])} for month in sorted(months)],
+        "categories": [
+            {
+                "category_id": category_info[key]["category_id"],
+                "name": category_info[key]["category_name"],
+                "kind": category_info[key]["category_kind"],
+                **output(categories[key]),
+            }
+            for key in keys
+        ],
+    }
