@@ -18,9 +18,12 @@ from starlette.concurrency import run_in_threadpool
 from . import security
 from .request_security import RequestSecurityMiddleware
 
-from . import db, excel, service
+from . import db, excel, recurring, service
 from .limits import BodyLimitMiddleware
-from .models import AccountIn, CategoryIn, DomainError, LedgerIn, TransactionIn, VoidIn
+from .models import (
+    AccountIn, CategoryIconIn, CategoryIn, DomainError, LedgerIn, RecurringBillIn,
+    RecurringBillUpdate, RecurringEntryIn, TransactionIn, VoidIn,
+)
 
 
 def create_app(database_path=None, mode=None, public_origin=None):
@@ -172,6 +175,33 @@ def create_app(database_path=None, mode=None, public_origin=None):
     def add_category(ledger_id: str, data: CategoryIn):
         with db.transaction(path) as c:
             item, created = service.create_category(c, ledger_id, data)
+            return {"created": created, "item": item}
+
+    @app.patch("/api/ledgers/{ledger_id}/categories/{category_id}/icon", dependencies=auth, tags=["分类"])
+    def category_icon(ledger_id: str, category_id: str, data: CategoryIconIn):
+        with db.transaction(path) as connection:
+            return service.update_category_icon(connection, ledger_id, category_id, data.icon)
+
+    @app.get("/api/ledgers/{ledger_id}/recurring-bills", dependencies=auth, tags=["周期账单"])
+    def recurring_bills(ledger_id: str, month: str = Query(pattern=r"^[0-9]{4}-(0[1-9]|1[0-2])$")):
+        with db.reading(path) as connection:
+            return recurring.list_month(connection, ledger_id, month)
+
+    @app.post("/api/ledgers/{ledger_id}/recurring-bills", dependencies=auth, tags=["周期账单"])
+    def add_recurring_bill(ledger_id: str, data: RecurringBillIn):
+        with db.transaction(path) as connection:
+            item, created = recurring.create(connection, ledger_id, data)
+            return {"created": created, "item": item}
+
+    @app.put("/api/ledgers/{ledger_id}/recurring-bills/{bill_id}", dependencies=auth, tags=["周期账单"])
+    def update_recurring_bill(ledger_id: str, bill_id: str, data: RecurringBillUpdate):
+        with db.transaction(path) as connection:
+            return recurring.update(connection, ledger_id, bill_id, data)
+
+    @app.post("/api/ledgers/{ledger_id}/recurring-bills/{bill_id}/entries/{month}", dependencies=auth, tags=["周期账单"])
+    def confirm_recurring_bill(ledger_id: str, bill_id: str, month: str, data: RecurringEntryIn):
+        with db.transaction(path) as connection:
+            item, created = recurring.confirm(connection, ledger_id, bill_id, month, data)
             return {"created": created, "item": item}
 
     def range_valid(start_date, end_date):

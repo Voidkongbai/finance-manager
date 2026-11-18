@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | 账本 | format_version, currency | 恰一条：`1`、`CNY` 等；必须匹配目标账本币种，不创建账本 |
 | 资金账户 | external_key, name, type, opening_balance | type 为 cash/bank/credit/other；opening_balance 是有符号开户余额，允许 0.00，**绝不生成收入流水** |
-| 分类 | external_key, name, kind | kind 为 income/expense |
+| 分类 | external_key, name, kind, icon | kind 为 income/expense。icon 可留空，仍可导入旧三列模板。 |
 | 流水 | external_key, kind, date, amount, source_account, destination_account, category, refund_of, memo, status, void_reason | 日期 YYYY-MM-DD；金额正字符串；状态 active/void；void 必须填写原因，active 必须空原因 |
 
 引用列填**外部键**，不是 UUID：source_account/destination_account 引用资金账户 external_key；category 引用分类 external_key；refund_of 引用原支出 external_key。不使用的字段留空。退款分类可空（自动继承）或填写原分类。每种交易的引用组合见 API 文档。退款可以排在原支出之前，导入会先建立原交易，再处理退款。
@@ -18,7 +18,7 @@
 1. 创建目标账本，下载其空模板或合成示例；填入文本数据，不改表名和表头。
 2. `POST .../excel/import?dry_run=true`：完整运行字段、引用和业务校验，返回三类数据的 inserted/skipped 数量，结束后回滚，账本和审计都不变。预览不承诺之后提交时的数据库状态不变。
 3. 确认文件内容后调用 `dry_run=false`，重新校验并在单个事务里提交；任何错误都回滚账户、分类、流水及审计。
-4. 导出可直接导入同币种新账本，业务外部键/内容/作废状态保留，内部 UUID、创建时间及新导入审计重新生成。原始审计日志和作废时间不通过 Excel 迁移，完整恢复用 SQLite 备份。
+4. 导出可直接导入同币种新账本，业务外部键/内容/作废状态保留，内部 UUID、创建时间及新导入审计重新生成。周期账单计划和确认关系随 SQLite 备份恢复，Excel 导出包含确认后生成的普通支出流水。
 
 导入审计保留原文件 SHA-256、表名/行号/外部键对应关系和计数，可用原文件校验来源；请自行安全保管原始导入文件。数据库与 API 均保存账本币种，流水有发生日期、稳定 UUID 和外部键，更正有独立作废审计。
 

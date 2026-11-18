@@ -191,7 +191,7 @@ def test_legacy_migration_backup_claim_preserves_finance_and_restore(tmp_path):
         sign_in(c,'owner-user',password)
         assert len(c.get('/api/ledgers').json())==1
         assert c.get('/api/ledgers/legacy/balances').json()['net_balance']=='1000.01'
-        with db.reading(str(path)) as connection:assert [r[0] for r in connection.execute('SELECT version FROM schema_migrations ORDER BY version')]==[1,2]
+        with db.reading(str(path)) as connection:assert [r[0] for r in connection.execute('SELECT version FROM schema_migrations ORDER BY version')]==[1,2,3]
 
 
 def test_migration_failure_is_atomic_and_keeps_backup(tmp_path,monkeypatch):

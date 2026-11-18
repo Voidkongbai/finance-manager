@@ -12,6 +12,7 @@ import {
 import { reserve } from '../api/idempotency'
 import { readable } from '../api/client'
 import { kindNames, type Kind, type Page, type Transaction, type TransactionInput } from '../types'
+import { categoryGlyph } from '../utils/category-icons'
 import { dateKey } from '../utils/finance'
 import AlertMessage from './AlertMessage.vue'
 import AccountSelect from './AccountSelect.vue'
@@ -185,7 +186,10 @@ async function submit(event: Event) {
                 :value="item.id"
                 required
               />
-              <span>{{ item.name }}</span>
+              <span
+                ><span aria-hidden="true">{{ categoryGlyph(item.icon) }}</span
+                >{{ item.name }}</span
+              >
             </label>
           </div>
           <RouterLink v-if="!availableCategories.length" to="/categories" class="quiet-link"
@@ -200,7 +204,7 @@ async function submit(event: Event) {
               :key="c.id"
               :value="c.id"
             >
-              {{ c.name }}
+              {{ categoryGlyph(c.icon) }} {{ c.name }}
             </option>
           </select></label
         ><label v-if="kind === 'refund'" class="wide"

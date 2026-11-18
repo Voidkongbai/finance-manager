@@ -28,6 +28,7 @@ export interface Category {
   external_key: string
   name: string
   kind: 'income' | 'expense'
+  icon: string
 }
 export interface Transaction {
   id: string
@@ -76,7 +77,12 @@ export interface Statistics {
   end_date: string | null
   total: Totals
   months: (Totals & { month: string })[]
-  categories: (Totals & { category_id: string; name: string; kind: 'income' | 'expense' })[]
+  categories: (Totals & {
+    category_id: string
+    name: string
+    kind: 'income' | 'expense'
+    icon: string
+  })[]
 }
 export interface CombinedStatistics {
   ledger_count: number
@@ -99,4 +105,20 @@ export const accountNames: Record<AccountType, string> = {
   bank: '银行卡',
   credit: '信用卡',
   other: '其他',
+}
+
+export interface RecurringBillSettings {
+  name: string
+  amount: Money
+  account_id: string
+  category_id: string
+}
+export interface RecurringBill extends RecurringBillSettings {
+  id: string
+  first_due_date: string
+  active: boolean
+  status: 'paid' | 'pending' | 'paused' | 'void' | 'not_started'
+  due_date: string | null
+  paid_date: string | null
+  paid_amount: Money | null
 }

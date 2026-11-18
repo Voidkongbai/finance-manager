@@ -37,7 +37,7 @@ def main():
             try:started=ready.get(timeout=15)
             except Empty as exc:raise RuntimeError('安装包临时服务未就绪') from exc
             assert started,'安装包启动失败'
-            with urlopen(base+'/health',timeout=5) as response:assert json.load(response)['schema_version']==2
+            with urlopen(base+'/health',timeout=5) as response:assert json.load(response)['schema_version']==3
             with urlopen(base+'/',timeout=5) as response:html=response.read().decode();assert '账与本' in html
             paths=re.findall(r'(?:src|href)="(/static/[^\"]+)"',html);assert len(paths)>=2
             for asset in paths:
@@ -56,7 +56,7 @@ def main():
             post('/api/auth/logout',{},session['csrf_token'])
             try:get('/api/ledgers');raise AssertionError('退出后不应成功')
             except HTTPError as error:assert error.code==401
-            report={'installed_wheel':'passed','ui_root_and_assets':'passed','schema_version':2,'anonymous':401,'real_cookie_login':200,'csrf_create_private_ledger':201,'logout_revocation':401}
+            report={'installed_wheel':'passed','ui_root_and_assets':'passed','schema_version':3,'anonymous':401,'real_cookie_login':200,'csrf_create_private_ledger':201,'logout_revocation':401}
         finally:
             process.terminate()
             try:process.wait(timeout=10)

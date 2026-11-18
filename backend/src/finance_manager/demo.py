@@ -52,7 +52,7 @@ def validate(directory):
         raise ValueError('演示标记不匹配，拒绝操作')
     with sqlite3.connect((directory / 'demo.sqlite3').resolve().as_uri()+'?mode=ro', uri=True) as c:
         row = c.execute('SELECT kind,nonce FROM demo_marker').fetchone()
-        if row != (MARKER, marker.get('nonce')) or c.execute('PRAGMA user_version').fetchone()[0] != db.SCHEMA_VERSION:
+        if row != (MARKER, marker.get('nonce')) or not 2 <= c.execute('PRAGMA user_version').fetchone()[0] <= db.SCHEMA_VERSION:
             raise ValueError('库内外演示标记或模式不匹配，拒绝操作')
     return marker
 

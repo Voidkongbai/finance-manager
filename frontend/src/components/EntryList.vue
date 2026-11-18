@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { accountName, categoryName, currentBook } from '../composables/ledger'
+import { accountName, categoryById, categoryName, currentBook } from '../composables/ledger'
 import { kindNames, type Transaction } from '../types'
 import { money } from '../utils/finance'
+import { categoryGlyph } from '../utils/category-icons'
 
 const props = defineProps<{ rows: Transaction[]; grouped?: boolean; actions?: boolean }>()
 defineEmits<{ refund: [row: Transaction]; void: [row: Transaction] }>()
@@ -38,7 +39,7 @@ function accountLabel(row: Transaction) {
           :class="{ voided: row.status === 'void' }"
         >
           <span class="entry-icon" :data-kind="row.kind" aria-hidden="true">{{
-            glyphs[row.kind]
+            row.category_id ? categoryGlyph(categoryById(row.category_id)?.icon) : glyphs[row.kind]
           }}</span>
           <div class="entry-description">
             <strong>{{

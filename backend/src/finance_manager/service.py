@@ -34,7 +34,7 @@ def create_ledger(c, data: LedgerIn, owner_user_id: str):
 
 
 def scoped(c, table, ledger_id, entity_id):
-    assert table in {"accounts", "categories", "transactions"}
+    assert table in {"accounts", "categories", "transactions", "recurring_bills"}
     row = c.execute(f"SELECT * FROM {table} WHERE ledger_id=? AND id=?", (ledger_id, entity_id)).fetchone()
     if row is None:
         raise DomainError(f"{table} 引用不存在或不属于当前账本", 422)
@@ -70,16 +70,28 @@ def create_account(c, ledger_id, data: AccountIn):
 
 def create_category(c, ledger_id, data: CategoryIn):
     ledger(c, ledger_id)
-    values = data.model_dump()
+    values = data.model_dump(exclude_none=True)
     old = c.execute("SELECT * FROM categories WHERE ledger_id=? AND external_key=?", (ledger_id, data.external_key)).fetchone()
     if old:
         if any(old[key] != value for key, value in values.items()):
             raise DomainError("分类外部键已存在且内容不同", 409)
         return dict(old), False
+    values.setdefault("icon", "tag")
     row = {"id": identifier(), "ledger_id": ledger_id, **values}
-    c.execute("INSERT INTO categories VALUES(:id,:ledger_id,:external_key,:name,:kind)", row)
+    c.execute(
+        "INSERT INTO categories(id,ledger_id,external_key,name,kind,icon) "
+        "VALUES(:id,:ledger_id,:external_key,:name,:kind,:icon)", row,
+    )
     audit(c, ledger_id, row["id"], "category.create", values)
     return row, True
+
+
+def update_category_icon(c, ledger_id, category_id, icon):
+    category = scoped(c, "categories", ledger_id, category_id)
+    if category["icon"] != icon:
+        c.execute("UPDATE categories SET icon=? WHERE id=? AND ledger_id=?", (icon, category_id, ledger_id))
+        audit(c, ledger_id, category_id, "category.icon", {"old": category["icon"], "new": icon})
+    return {**category, "icon": icon}
 
 
 def create_transaction(c, ledger_id, data: TransactionIn, *, imported_status="active", void_reason="", exact_state=False):
@@ -236,7 +248,7 @@ def combined_statistics(c, user_id, ledger_ids, start_date=None, end_date=None):
 def _statistics(c, books, start_date, end_date, *, merge_categories=False):
     sql = """
         SELECT t.kind, t.amount_cents, t.date, c.id AS category_id,
-               c.name AS category_name, c.kind AS category_kind, c.external_key
+               c.name AS category_name, c.kind AS category_kind, c.external_key, c.icon
         FROM transactions AS t
         JOIN categories AS c ON c.id=t.category_id AND c.ledger_id=t.ledger_id
         WHERE t.ledger_id=? AND t.status='active'
@@ -263,7 +275,7 @@ def _statistics(c, books, start_date, end_date, *, merge_categories=False):
             "net_income": display(group["income"] - net_expense),
         }
 
-    total, months, categories, category_info = empty(), {}, {}, {}
+    total, months, categories, category_info, category_icons = empty(), {}, {}, {}, {}
     for book in books:
         for row in c.execute(sql, (book["id"], *dates)):
             key = row["category_id"]
@@ -273,6 +285,7 @@ def _statistics(c, books, start_date, end_date, *, merge_categories=False):
                 category_info[key] = row
             if key not in categories:
                 categories[key] = empty()
+            category_icons.setdefault(key, set()).add(row["icon"])
             month = row["date"][:7]
             if month not in months:
                 months[month] = empty()
@@ -294,6 +307,7 @@ def _statistics(c, books, start_date, end_date, *, merge_categories=False):
                 "category_id": category_info[key]["category_id"],
                 "name": category_info[key]["category_name"],
                 "kind": category_info[key]["category_kind"],
+                "icon": next(iter(category_icons[key])) if len(category_icons[key]) == 1 else "tag",
                 **output(categories[key]),
             }
             for key in keys

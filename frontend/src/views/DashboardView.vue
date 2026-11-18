@@ -57,6 +57,9 @@ onMounted(async () => {
         </div>
       </div>
     </div>
+    <p class="dashboard-tools">
+      <RouterLink class="quiet-link" to="/recurring">周期账单 ↗</RouterLink>
+    </p>
     <article class="panel">
       <div class="panel-heading">
         <h2>最近流水</h2>

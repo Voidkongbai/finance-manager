@@ -39,3 +39,11 @@
 开户余额独立，不计收入；资产为正欠款为负；退款累计不可超原支出，退款不能早于原支出且按退款发生日冲减。原支出有有效退款时不能作废。手续费单记支出。
 
 错误：401未登录/过期，403来源/CSRF/Host不符，404账本不存在或无权访问，409幂等/退款/作废冲突，413大小或行数限制，422输入不合法，429登录限流，503数据库暂不可用。错误不回显密码、Cookie、会话或完整请求正文。Excel错误有sheet/row/message，整批回滚。
+
+## 周期账单与分类图标
+
+- `PATCH /api/ledgers/{ledger_id}/categories/{category_id}/icon` 使用 `{icon}` 更新已有分类的图标。创建分类也可指定图标。
+- `GET /api/ledgers/{ledger_id}/recurring-bills?month=YYYY-MM` 查看各计划在该期的状态。
+- `POST /api/ledgers/{ledger_id}/recurring-bills` 建立月度账单。字段为 `external_key`、`name`、`first_due_date`、`amount`、`account_id`、`category_id`。
+- `PUT /api/ledgers/{ledger_id}/recurring-bills/{bill_id}` 使用 `name`、`amount`、`account_id`、`category_id`、`active` 更新计划或暂停状态。
+- `POST /api/ledgers/{ledger_id}/recurring-bills/{bill_id}/entries/{month}` 使用 `paid_date` 和金额字符串 `amount` 确认当期支出。同一期用相同实扣日期及金额重试时返回已有流水。

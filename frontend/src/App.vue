@@ -19,6 +19,7 @@ const links = [
   ['/', '◫', '账本概览'],
   ['/transactions', '≡', '流水账单'],
   ['/calendar', '▦', '记账日历'],
+  ['/recurring', '↻', '周期账单'],
   ['/statistics', '▥', '收支统计'],
   ['/accounts', '▤', '资金账户'],
   ['/categories', '▦', '收支分类'],
@@ -33,7 +34,8 @@ const mobileLinks = [
   ['/more', '◎', '我的'],
 ] as const
 const mobileRoot = computed(() => {
-  if (['/accounts', '/categories', '/excel', '/security'].includes(route.path)) return '/more'
+  if (['/accounts', '/categories', '/excel', '/security', '/recurring'].includes(route.path))
+    return '/more'
   return route.path === '/transactions' ? '/' : route.path
 })
 watch(

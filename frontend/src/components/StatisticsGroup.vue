@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import { categoryGlyph } from '../utils/category-icons'
 import { cents, money, percent } from '../utils/finance'
 import type { CombinedStatistics } from '../types'
 
@@ -104,7 +105,9 @@ const categoryMax = computed(() =>
         <p v-if="!categoryRows.length" class="hint">所选范围暂无相关分类记录。</p>
         <div v-for="row in categoryRows" :key="row.category_id" class="category-meter">
           <div>
-            <span>{{ row.name }}</span><strong>{{ money(row[categoryMode]) }}</strong>
+            <span
+              ><span aria-hidden="true">{{ categoryGlyph(row.icon) }}</span> {{ row.name }}</span
+            ><strong>{{ money(row[categoryMode]) }}</strong>
           </div>
           <meter
             min="0"
@@ -157,7 +160,9 @@ const categoryMax = computed(() =>
             </thead>
             <tbody>
               <tr v-for="row in stats.categories" :key="row.category_id">
-                <td>{{ row.name }}</td>
+                <td>
+                  <span aria-hidden="true">{{ categoryGlyph(row.icon) }}</span> {{ row.name }}
+                </td>
                 <td>{{ row.kind === 'income' ? '收入' : '支出' }}</td>
                 <td>{{ row.income }}</td>
                 <td>{{ row.net_expense }}</td>

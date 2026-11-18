@@ -74,10 +74,30 @@ class AccountIn(Keyed):
         return display(money(value, signed=True, zero=True))
 
 
+CategoryIcon = Literal["tag", "food", "shopping", "transport", "home", "health", "learning",
+                       "entertainment", "technology", "utilities", "gift", "salary", "investment", "travel"]
+
+
+class CategoryIconIn(Input):
+    icon: CategoryIcon
+
+
 class CategoryIn(Keyed):
     name: str = Field(min_length=1, max_length=100)
     kind: Literal["income", "expense"]
+    icon: CategoryIcon | None = None
     _text = field_validator("name")(safe_text)
+
+
+def iso_date(value: str) -> str:
+    if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
+        raise ValueError("日期须为 YYYY-MM-DD")
+    date.fromisoformat(value)
+    return value
+
+
+def positive_amount(value: str) -> str:
+    return display(money(value))
 
 
 class TransactionIn(Keyed):
@@ -91,18 +111,33 @@ class TransactionIn(Keyed):
     memo: str = Field(default="", max_length=1000)
     _text = field_validator("memo")(safe_text)
 
-    @field_validator("amount")
-    @classmethod
-    def amount_valid(cls, value):
-        return display(money(value))
+    _amount = field_validator("amount")(positive_amount)
+    _date = field_validator("date")(iso_date)
 
-    @field_validator("date")
-    @classmethod
-    def date_valid(cls, value):
-        if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
-            raise ValueError("日期须为 YYYY-MM-DD")
-        date.fromisoformat(value)
-        return value
+
+class RecurringBillDetails(Input):
+    name: str = Field(min_length=1, max_length=100)
+    amount: str
+    account_id: str = Field(min_length=1, max_length=80)
+    category_id: str = Field(min_length=1, max_length=80)
+    _name = field_validator("name")(safe_text)
+    _amount = field_validator("amount")(positive_amount)
+
+
+class RecurringBillIn(RecurringBillDetails, Keyed):
+    first_due_date: str
+    _date = field_validator("first_due_date")(iso_date)
+
+
+class RecurringBillUpdate(RecurringBillDetails):
+    active: bool
+
+
+class RecurringEntryIn(Input):
+    paid_date: str
+    amount: str
+    _date = field_validator("paid_date")(iso_date)
+    _amount = field_validator("amount")(positive_amount)
 
 
 class VoidIn(Input):

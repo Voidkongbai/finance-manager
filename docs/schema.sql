@@ -1,4 +1,4 @@
--- v2只读模式参考；既有库迁移请用管理命令init，不能手动重复执行。
+-- v3 模式参考。既有库请用管理命令 init 迁移。
 
 CREATE TABLE ledgers (
  id TEXT PRIMARY KEY, name TEXT NOT NULL, currency TEXT NOT NULL,
@@ -77,3 +77,24 @@ CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT
 INSERT INTO schema_migrations VALUES(1,strftime('%Y-%m-%dT%H:%M:%SZ','now'));
 INSERT INTO schema_migrations VALUES(2,strftime('%Y-%m-%dT%H:%M:%SZ','now'));
 PRAGMA user_version=2;
+
+ALTER TABLE categories ADD COLUMN icon TEXT NOT NULL DEFAULT 'tag';
+CREATE TABLE recurring_bills (
+ id TEXT PRIMARY KEY, ledger_id TEXT NOT NULL REFERENCES ledgers(id),
+ external_key TEXT NOT NULL, name TEXT NOT NULL,
+ first_due_date TEXT NOT NULL, amount_cents INTEGER NOT NULL CHECK(amount_cents BETWEEN 1 AND 99999999999999),
+ account_id TEXT NOT NULL, category_id TEXT NOT NULL,
+ active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)),
+ UNIQUE(ledger_id,id), UNIQUE(ledger_id,external_key),
+ FOREIGN KEY(ledger_id,account_id) REFERENCES accounts(ledger_id,id),
+ FOREIGN KEY(ledger_id,category_id) REFERENCES categories(ledger_id,id)
+);
+CREATE TABLE recurring_entries (
+ ledger_id TEXT NOT NULL, bill_id TEXT NOT NULL, month TEXT NOT NULL, due_date TEXT NOT NULL,
+ transaction_id TEXT NOT NULL UNIQUE,
+ PRIMARY KEY(bill_id,month),
+ FOREIGN KEY(ledger_id,bill_id) REFERENCES recurring_bills(ledger_id,id),
+ FOREIGN KEY(ledger_id,transaction_id) REFERENCES transactions(ledger_id,id)
+);
+INSERT INTO schema_migrations VALUES(3,strftime('%Y-%m-%dT%H:%M:%SZ','now'));
+PRAGMA user_version=3;

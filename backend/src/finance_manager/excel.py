@@ -14,7 +14,7 @@ MAX_ROWS = 10_000
 HEADERS = {
     "账本": ["format_version", "currency"],
     "资金账户": ["external_key", "name", "type", "opening_balance"],
-    "分类": ["external_key", "name", "kind"],
+    "分类": ["external_key", "name", "kind", "icon"],
     "流水": ["external_key", "kind", "date", "amount", "source_account", "destination_account", "category", "refund_of", "memo", "status", "void_reason"],
 }
 
@@ -58,7 +58,7 @@ def template(currency="CNY", example=False):
     if example:
         data.update({
             "资金账户": [["bank", "示例银行卡", "bank", "1000.00"], ["card", "示例信用卡", "credit", "-200.00"]],
-            "分类": [["salary", "工资", "income"], ["food", "餐饮", "expense"]],
+            "分类": [["salary", "工资", "income", "salary"], ["food", "餐饮", "expense", "food"]],
             "流水": [
                 ["salary-1", "income", "2026-01-01", "500.00", "", "bank", "salary", "", "合成示例收入", "active", ""],
                 ["food-1", "expense", "2026-01-02", "50.00", "card", "", "food", "", "合成示例支出", "active", ""],
@@ -82,7 +82,7 @@ def export_workbook(c, ledger_id):
     content = write_workbook({
         "账本": [["1", book["currency"]]],
         "资金账户": [[a["external_key"], a["name"], a["type"], display(a["opening_cents"])] for a in accounts],
-        "分类": [[a["external_key"], a["name"], a["kind"]] for a in categories],
+        "分类": [[a["external_key"], a["name"], a["kind"], a["icon"]] for a in categories],
         "流水": [[a["external_key"], a["kind"], a["date"], display(a["amount_cents"]),
                    account_keys.get(a["source_account_id"], ""), account_keys.get(a["destination_account_id"], ""),
                    category_keys.get(a["category_id"], ""), tx_keys.get(a["refund_of_id"], ""), a["memo"], a["status"], a["void_reason"]] for a in transactions],
@@ -116,7 +116,10 @@ def parse_workbook(content):
         for name, headers in HEADERS.items():
             rows = wb[name].iter_rows()
             first = next(rows, ())
-            if [cell.value for cell in first] != headers:
+            actual = [cell.value for cell in first]
+            if name == "分类" and actual == headers[:-1]:
+                headers = headers[:-1]
+            if actual != headers:
                 issues.append(issue(name, 1, "列名或列顺序错误，请使用模板"))
                 continue
             parsed[name] = []
@@ -175,6 +178,8 @@ def import_workbook(c, ledger_id, parsed, source_sha256=None):
             ("分类", "categories", CategoryIn, service.create_category),
         ]:
             for row_number, values in parsed[sheet]:
+                if sheet == "分类" and not values.get("icon"):
+                    values = {key: value for key, value in values.items() if key != "icon"}
                 _, created = creator(c, ledger_id, model.model_validate(values))
                 counts[count_key]["inserted" if created else "skipped"] += 1
         accounts = {r["external_key"]: r["id"] for r in c.execute("SELECT * FROM accounts WHERE ledger_id=?", (ledger_id,))}

@@ -190,3 +190,17 @@ def test_import_active_refund_cannot_reference_void_expense(client):
 def test_export_size_cannot_exceed_import_limit(client, book, monkeypatch):
     monkeypatch.setattr(excel, 'MAX_BYTES', 10)
     assert client.get(book['root'] + '/excel/export').status_code == 413
+
+
+def test_category_icon_round_trip_and_legacy_template(client, book):
+    category = client.get(book['root'] + '/categories').json()[0]
+    response = client.patch(book['root'] + '/categories/' + category['id'] + '/icon', json={'icon': 'food'})
+    assert response.status_code == 200 and response.json()['icon'] == 'food'
+    target = post(client, '/api/ledgers', {'name': '分类图标往返'})
+    exported = client.get(book['root'] + '/excel/export').content
+    root = '/api/ledgers/' + target['id']
+    assert upload(client, root, exported, False).status_code == 200
+    assert client.get(root + '/categories').json()[0]['icon'] == 'food'
+    legacy = modify(exported, lambda workbook: workbook['分类'].delete_cols(4))
+    assert upload(client, root, legacy, False).status_code == 200
+    assert client.get(root + '/categories').json()[0]['icon'] == 'food'

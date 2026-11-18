@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 audit_actor = ContextVar("audit_actor", default=None)
 SCHEMA_V1 = """
 CREATE TABLE ledgers (
@@ -90,7 +90,29 @@ INSERT INTO schema_migrations VALUES(1,strftime('%Y-%m-%dT%H:%M:%SZ','now'));
 INSERT INTO schema_migrations VALUES(2,strftime('%Y-%m-%dT%H:%M:%SZ','now'));
 PRAGMA user_version=2;
 """
-SCHEMA = SCHEMA_V1 + MIGRATION_2
+MIGRATION_3 = """
+ALTER TABLE categories ADD COLUMN icon TEXT NOT NULL DEFAULT 'tag';
+CREATE TABLE recurring_bills (
+ id TEXT PRIMARY KEY, ledger_id TEXT NOT NULL REFERENCES ledgers(id),
+ external_key TEXT NOT NULL, name TEXT NOT NULL,
+ first_due_date TEXT NOT NULL, amount_cents INTEGER NOT NULL CHECK(amount_cents BETWEEN 1 AND 99999999999999),
+ account_id TEXT NOT NULL, category_id TEXT NOT NULL,
+ active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)),
+ UNIQUE(ledger_id,id), UNIQUE(ledger_id,external_key),
+ FOREIGN KEY(ledger_id,account_id) REFERENCES accounts(ledger_id,id),
+ FOREIGN KEY(ledger_id,category_id) REFERENCES categories(ledger_id,id)
+);
+CREATE TABLE recurring_entries (
+ ledger_id TEXT NOT NULL, bill_id TEXT NOT NULL, month TEXT NOT NULL, due_date TEXT NOT NULL,
+ transaction_id TEXT NOT NULL UNIQUE,
+ PRIMARY KEY(bill_id,month),
+ FOREIGN KEY(ledger_id,bill_id) REFERENCES recurring_bills(ledger_id,id),
+ FOREIGN KEY(ledger_id,transaction_id) REFERENCES transactions(ledger_id,id)
+);
+INSERT INTO schema_migrations VALUES(3,strftime('%Y-%m-%dT%H:%M:%SZ','now'));
+PRAGMA user_version=3;
+"""
+SCHEMA = SCHEMA_V1 + MIGRATION_2 + MIGRATION_3
 
 
 def now() -> str:
@@ -142,7 +164,8 @@ def initialize(path: str):
                 backup(path, str(target.parent / f"pre-migrate-{stamp}-{uuid4().hex[:8]}.sqlite3"))
             # executescript 自带隐式提交；显式 BEGIN 保证 DDL 与版本号一起提交。
             try:
-                migration = SCHEMA if version == 0 else MIGRATION_2
+                migrations = (SCHEMA_V1, MIGRATION_2, MIGRATION_3)
+                migration = "".join(migrations[version:])
                 connection.executescript("BEGIN IMMEDIATE;\n" + migration + "\nCOMMIT;")
             except Exception:
                 if connection.in_transaction:

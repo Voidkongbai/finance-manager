@@ -104,5 +104,5 @@ export async function mutate<T>(action: (c: ReturnType<typeof scope>) => Promise
 }
 export const accountName = (id: string | null) =>
   ledger.accounts.find((a) => a.id === id)?.name ?? '—'
-export const categoryName = (id: string | null) =>
-  ledger.categories.find((a) => a.id === id)?.name ?? '—'
+export const categoryById = (id: string | null) => ledger.categories.find((item) => item.id === id)
+export const categoryName = (id: string | null) => categoryById(id)?.name ?? '—'
