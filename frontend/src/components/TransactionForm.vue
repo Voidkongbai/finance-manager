@@ -12,16 +12,18 @@ import {
 import { reserve } from '../api/idempotency'
 import { readable } from '../api/client'
 import { kindNames, type Kind, type Page, type Transaction, type TransactionInput } from '../types'
+import { dateKey } from '../utils/finance'
 import AlertMessage from './AlertMessage.vue'
 import AccountSelect from './AccountSelect.vue'
-const props = defineProps<{ refundTarget?: Transaction | null }>()
-const emit = defineEmits<{ saved: [] }>()
-const localDate = () => {
-  const d = new Date()
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-}
-const kind = ref<Kind>('expense'),
-  date = ref(localDate()),
+const props = defineProps<{
+  refundTarget?: Transaction | null
+  quick?: boolean
+  initialDate?: string
+}>()
+const emit = defineEmits<{ saved: []; finish: [] }>()
+const kinds = Object.entries(kindNames) as [Kind, string][]
+const kind = ref<Kind>(props.refundTarget ? 'refund' : 'expense'),
+  date = ref(props.initialDate ?? dateKey()),
   amount = ref(''),
   source = ref(''),
   destination = ref(''),
@@ -71,12 +73,25 @@ watch(
     amount.value = ''
     memo.value = ''
     destination.value = value.source_account_id ?? ''
-    date.value = localDate()
+    date.value = dateKey()
     if (kind.value !== 'refund') kind.value = 'refund'
     else await loadExpenses(value.id)
   },
+  { immediate: true },
 )
-async function submit() {
+const availableCategories = computed(() =>
+  ledger.categories.filter((item) => item.kind === kind.value),
+)
+function pressAmount(value: string) {
+  if (value === '⌫') {
+    amount.value = amount.value.slice(0, -1)
+    return
+  }
+  const candidate = value === '.' && !amount.value ? '0.' : amount.value + value
+  if (/^(?:0|[1-9][0-9]{0,11})?(?:\.[0-9]{0,2})?$/.test(candidate)) amount.value = candidate
+}
+async function submit(event: Event) {
+  const finish = (event as SubmitEvent).submitter?.getAttribute('data-finish') === 'true'
   error.value = ''
   notice.value = ''
   const payload: TransactionInput = {
@@ -106,28 +121,41 @@ async function submit() {
         : '已确认同一流水，不会重复记账。'
       emit('saved')
     })
+    if (finish) emit('finish')
   } catch (e) {
     error.value = readable(e)
   }
 }
 </script>
 <template>
-  <article class="panel" id="record-panel">
+  <article class="panel" id="record-panel" :class="{ 'quick-record-panel': quick }">
     <div class="panel-heading">
       <h2>记一笔</h2>
-      <span class="badge">金额精确到分</span>
+      <RouterLink v-if="quick" to="/transactions" class="quiet-link">查看流水 ↗</RouterLink>
     </div>
     <AlertMessage :message="error" /><AlertMessage :message="notice" success />
     <form id="transaction-form" @submit.prevent="submit">
       <fieldset class="form-grid" :disabled="ledger.writing || ledger.loading">
-        <label
+        <div v-if="quick" class="record-kinds wide" aria-label="交易类型">
+          <button
+            v-for="[value, label] in kinds"
+            :key="value"
+            type="button"
+            class="secondary"
+            :aria-pressed="value === kind"
+            @click="kind = value"
+          >
+            {{ label }}
+          </button>
+        </div>
+        <label v-else
           >交易类型<select v-model="kind" name="kind">
             <option v-for="(label, value) in kindNames" :key="value" :value="value">
               {{ label }}
             </option>
           </select></label
         ><label>发生日期<input v-model="date" name="date" type="date" required /></label
-        ><label
+        ><label :class="{ 'record-amount wide': quick }"
           >金额 {{ currentBook()?.currency
           }}<input
             v-model="amount"
@@ -144,8 +172,27 @@ async function submit() {
           >转入账户<AccountSelect
             v-model="destination"
             name="destination_account_id"
-            :credit-only="kind === 'repayment'" /></label
-        ><label v-if="needCategory"
+            :credit-only="kind === 'repayment'"
+        /></label>
+        <fieldset v-if="quick && needCategory" class="record-categories wide">
+          <legend>收支分类</legend>
+          <div class="category-options">
+            <label v-for="item in availableCategories" :key="item.id">
+              <input
+                v-model="category"
+                type="radio"
+                name="category_choice"
+                :value="item.id"
+                required
+              />
+              <span>{{ item.name }}</span>
+            </label>
+          </div>
+          <RouterLink v-if="!availableCategories.length" to="/categories" class="quiet-link"
+            >先添加{{ kindNames[kind] }}分类 ↗</RouterLink
+          >
+        </fieldset>
+        <label v-else-if="needCategory"
           >收支分类<select v-model="category" name="category_id" required>
             <option value="">请选择分类</option>
             <option
@@ -177,9 +224,38 @@ async function submit() {
             maxlength="1000"
             placeholder="这笔款项的用途"
         /></label>
-        <div class="form-footer wide">
+        <details v-if="quick" class="keypad wide">
+          <summary>数字键盘</summary>
+          <div class="keypad-grid">
+            <button
+              v-for="symbol in ['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', '⌫']"
+              :key="symbol"
+              class="secondary"
+              type="button"
+              :aria-label="symbol === '⌫' ? '删除一位' : undefined"
+              @click="pressAmount(symbol)"
+            >
+              {{ symbol }}
+            </button>
+          </div>
+        </details>
+        <div class="form-footer wide" :class="{ 'quick-actions': quick }">
           <p class="hint">转账与还款不计收支；手续费另记支出。</p>
-          <button :disabled="loadingRefunds">{{ ledger.writing ? '处理中…' : '保存流水' }}</button>
+          <button
+            v-if="quick"
+            class="secondary"
+            type="submit"
+            :disabled="loadingRefunds || (needCategory && !availableCategories.length)"
+          >
+            保存并再记
+          </button>
+          <button
+            type="submit"
+            :data-finish="quick ? 'true' : undefined"
+            :disabled="loadingRefunds || (quick && needCategory && !availableCategories.length)"
+          >
+            {{ ledger.writing ? '处理中…' : quick ? '保存并完成' : '保存流水' }}
+          </button>
         </div>
       </fieldset>
     </form>

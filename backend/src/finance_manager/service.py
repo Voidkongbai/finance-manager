@@ -164,7 +164,7 @@ def void_transaction(c, ledger_id, transaction_id, reason):
 
 
 def list_transactions(c, ledger_id, *, start_date=None, end_date=None, kind=None, account_id=None,
-                      category_id=None, status="active", limit=50, offset=0):
+                      category_id=None, status="active", limit=50, offset=0, sort="oldest"):
     ledger(c, ledger_id)
     conditions, args = ["ledger_id=?"], [ledger_id]
     for column, value, operator in [("date", start_date, ">="), ("date", end_date, "<="), ("kind", kind, "="), ("category_id", category_id, "=")]:
@@ -182,7 +182,8 @@ def list_transactions(c, ledger_id, *, start_date=None, end_date=None, kind=None
         scoped(c, "categories", ledger_id, category_id)
     where = " AND ".join(conditions)
     total = c.execute(f"SELECT COUNT(*) FROM transactions WHERE {where}", args).fetchone()[0]
-    rows = c.execute(f"SELECT * FROM transactions WHERE {where} ORDER BY date,id LIMIT ? OFFSET ?", [*args, limit, offset])
+    ordering = "date DESC, id DESC" if sort == "newest" else "date, id"
+    rows = c.execute(f"SELECT * FROM transactions WHERE {where} ORDER BY {ordering} LIMIT ? OFFSET ?", [*args, limit, offset])
     return {"total": total, "limit": limit, "offset": offset, "items": [transaction_output(row) for row in rows]}
 
 

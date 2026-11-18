@@ -3,9 +3,32 @@ import { auth, ensureSession } from './composables/auth'
 import { ledger } from './composables/ledger'
 export const router = createRouter({
   history: createWebHashHistory(),
+  scrollBehavior(to, from) {
+    if (to.path !== from.path) return { top: 0 }
+  },
   routes: [
     { path: '/login', component: () => import('./views/LoginView.vue'), meta: { title: '登录' } },
-    { path: '/', component: () => import('./views/OverviewView.vue'), meta: { title: '财务概览' } },
+    {
+      path: '/',
+      component: () => import('./views/DashboardView.vue'),
+      meta: { title: '账本概览' },
+    },
+    {
+      path: '/statistics',
+      component: () => import('./views/OverviewView.vue'),
+      meta: { title: '收支统计' },
+    },
+    {
+      path: '/calendar',
+      component: () => import('./views/CalendarView.vue'),
+      meta: { title: '记账日历' },
+    },
+    {
+      path: '/record',
+      component: () => import('./views/RecordView.vue'),
+      meta: { title: '记一笔' },
+    },
+    { path: '/more', component: () => import('./views/MoreView.vue'), meta: { title: '我的' } },
     {
       path: '/transactions',
       component: () => import('./views/TransactionsView.vue'),

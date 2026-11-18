@@ -184,11 +184,12 @@ def create_app(database_path=None, mode=None, public_origin=None):
                      kind: Literal["income", "expense", "transfer", "repayment", "refund"] | None = None,
                      account_id: str | None = None, category_id: str | None = None,
                      status: Literal["active", "void", "all"] = "active",
+                     sort: Literal["oldest", "newest"] = "oldest",
                      limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0)):
         start, end = range_valid(start_date, end_date)
         with db.reading(path) as c:
             return service.list_transactions(c, ledger_id, start_date=start, end_date=end, kind=kind,
-                                             account_id=account_id, category_id=category_id, status=status, limit=limit, offset=offset)
+                                             account_id=account_id, category_id=category_id, status=status, limit=limit, offset=offset, sort=sort)
 
     @app.post("/api/ledgers/{ledger_id}/transactions", dependencies=auth, tags=["流水"])
     def add_transaction(ledger_id: str, data: TransactionIn):

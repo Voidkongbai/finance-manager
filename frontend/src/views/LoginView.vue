@@ -20,9 +20,7 @@ async function submit() {
 <template>
   <section class="login-screen">
     <div class="login-card">
-      <div class="brand login-brand">
-        <span class="brand-icon">本</span><span>账与本<small>把每一笔，记清楚。</small></span>
-      </div>
+      <div class="brand login-brand"><span class="brand-icon">本</span><span>账与本</span></div>
       <h1>登录你的账本</h1>
       <p class="hint">每位用户拥有独立账本，登录后才能查看财务数据。</p>
       <AlertMessage :message="auth.message" />

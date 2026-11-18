@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { auth, logout } from './composables/auth'
-import { ledger, loadBooks, selectBook } from './composables/ledger'
+import { currentBook, ledger, loadBooks, selectBook } from './composables/ledger'
 import { readable, request } from './api/client'
 import type { Ledger } from './types'
 import AlertMessage from './components/AlertMessage.vue'
@@ -10,21 +10,36 @@ import ModalPanel from './components/ModalPanel.vue'
 const route = useRoute(),
   router = useRouter(),
   newBook = ref(false),
+  pickingBook = ref(false),
   name = ref(''),
   currency = ref('CNY'),
   error = ref(''),
   creating = ref(false)
 const links = [
-  ['/', '◫', '财务概览'],
-  ['/transactions', '↗', '流水记账'],
+  ['/', '◫', '账本概览'],
+  ['/transactions', '≡', '流水账单'],
+  ['/calendar', '▦', '记账日历'],
+  ['/statistics', '▥', '收支统计'],
   ['/accounts', '▤', '资金账户'],
   ['/categories', '▦', '收支分类'],
   ['/excel', '⇄', '导入与导出'],
   ['/security', '◇', '个人安全'],
-]
+] as const
+const mobileLinks = [
+  ['/', '◫', '账本'],
+  ['/calendar', '▦', '日历'],
+  ['/record', '+', '记一笔'],
+  ['/statistics', '▥', '统计'],
+  ['/more', '◎', '我的'],
+] as const
+const mobileRoot = computed(() => {
+  if (['/accounts', '/categories', '/excel', '/security'].includes(route.path)) return '/more'
+  return route.path === '/transactions' ? '/' : route.path
+})
 watch(
   () => auth.user?.id,
   async (id) => {
+    pickingBook.value = false
     newBook.value = false
     name.value = ''
     error.value = ''
@@ -40,13 +55,18 @@ watch(
   },
   { immediate: true },
 )
-async function choose(event: Event) {
+async function choose(id: string) {
   error.value = ''
   try {
-    await selectBook((event.target as HTMLSelectElement).value)
+    pickingBook.value = false
+    if (id !== ledger.id) await selectBook(id)
   } catch (e) {
     error.value = readable(e)
   }
+}
+function openBookCreation() {
+  pickingBook.value = false
+  newBook.value = true
 }
 async function createBook() {
   creating.value = true
@@ -80,10 +100,11 @@ async function exit() {
   <div v-else class="shell">
     <aside class="sidebar">
       <RouterLink class="brand" to="/"
-        ><span class="brand-icon">本</span
-        ><span>账与本<small>把每一笔，记清楚。</small></span></RouterLink
+        ><span class="brand-icon">本</span><span>账与本</span></RouterLink
       >
-      <p class="nav-label">我的财务</p>
+      <RouterLink to="/record" class="button-link sidebar-record"
+        ><span aria-hidden="true">＋</span> 记一笔</RouterLink
+      >
       <nav aria-label="主导航">
         <RouterLink
           v-for="[path, icon, title] in links"
@@ -91,18 +112,23 @@ async function exit() {
           :to="path"
           class="nav-button"
           :class="{ active: route.path === path }"
-          ><span>{{ icon }}</span
+          ><span aria-hidden="true">{{ icon }}</span
           >{{ title }}</RouterLink
         >
       </nav>
       <div class="sidebar-note">
-        <span class="dot"></span>私有账本<small>同一本账，清晰可追溯</small>
+        <RouterLink to="/more" class="nav-button"
+          ><span class="profile-initial" aria-hidden="true">{{
+            auth.user.username.slice(0, 1).toUpperCase()
+          }}</span>
+          我的</RouterLink
+        >
       </div>
     </aside>
     <main>
       <header class="topbar">
         <div>
-          <p class="eyebrow">FINANCE / 个人财务</p>
+          <RouterLink class="mobile-brand" to="/">账与本</RouterLink>
           <h1>{{ route.meta.title }}</h1>
         </div>
         <div class="book-switch">
@@ -111,7 +137,7 @@ async function exit() {
             id="ledger-select"
             :value="ledger.id"
             :disabled="ledger.writing || ledger.loading || creating"
-            @change="choose"
+            @change="choose(($event.target as HTMLSelectElement).value)"
           >
             <option value="">{{ ledger.books.length ? '选择账本' : '尚无账本' }}</option>
             <option v-for="book in ledger.books" :key="book.id" :value="book.id">
@@ -126,8 +152,16 @@ async function exit() {
             新建账本
           </button>
         </div>
+        <button
+          type="button"
+          class="secondary mobile-book"
+          :disabled="ledger.writing || ledger.loading || creating"
+          @click="pickingBook = true"
+        >
+          <span>{{ currentBook()?.name || '选择账本' }}</span><span aria-hidden="true">⌄</span>
+        </button>
       </header>
-      <div class="user-bar">
+      <div class="user-bar" :class="{ 'profile-user-bar': route.path === '/more' }">
         <span
           >已登录：<strong id="current-user">{{ auth.user.username }}</strong></span
         >
@@ -145,18 +179,53 @@ async function exit() {
       </div>
       <AlertMessage :message="error" />
       <div v-if="ledger.loading" class="hint" role="status">正在加载当前账本…</div>
-      <section v-if="!ledger.id && route.path !== '/security'" class="empty-state">
+      <section
+        v-if="!ledger.loading && !ledger.id && !['/security', '/more'].includes(route.path)"
+        class="empty-state"
+      >
         <span class="empty-symbol">＋</span>
         <h2>从第一本账开始</h2>
         <p>创建账本，再添加账户与分类。不会自动写入示例交易。</p>
         <button @click="newBook = true">创建账本</button>
       </section>
-      <RouterView v-else :key="auth.user.id + ':' + ledger.id" />
+      <RouterView
+        v-else-if="ledger.id || ['/security', '/more'].includes(route.path)"
+        :key="auth.user.id + ':' + ledger.id"
+      />
       <footer>
-        账与本 <span>·</span> 数据留在当前服务 <span>·</span>
         <a href="/docs" target="_blank" rel="noopener">API 文档</a>
       </footer>
     </main>
+    <nav class="mobile-nav" aria-label="移动端导航">
+      <RouterLink
+        v-for="[path, icon, label] in mobileLinks"
+        :key="path"
+        :to="path"
+        :class="{ 'mobile-record': path === '/record', active: mobileRoot === path }"
+        :aria-current="mobileRoot === path ? 'page' : undefined"
+      >
+        <span class="mobile-nav-icon" aria-hidden="true">{{ icon }}</span><span>{{ label }}</span>
+      </RouterLink>
+    </nav>
+    <ModalPanel :open="pickingBook" title="切换账本" @close="pickingBook = false">
+      <ul class="ledger-picker">
+        <li v-for="book in ledger.books" :key="book.id">
+          <button
+            type="button"
+            class="secondary"
+            :aria-current="book.id === ledger.id ? 'true' : undefined"
+            @click="choose(book.id)"
+          >
+            <span class="entry-icon" aria-hidden="true">▤</span
+            ><span class="ledger-picker-name"
+              >{{ book.name }}<small>{{ book.currency }}</small></span
+            >
+            <span v-if="book.id === ledger.id" class="current-book">当前</span>
+          </button>
+        </li>
+      </ul>
+      <button type="button" class="picker-create" @click="openBookCreation">＋ 新建账本</button>
+    </ModalPanel>
     <ModalPanel :open="newBook" title="创建账本" :busy="creating" @close="newBook = false"
       ><form id="ledger-form" @submit.prevent="createBook">
         <fieldset :disabled="creating">

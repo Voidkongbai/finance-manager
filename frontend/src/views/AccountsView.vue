@@ -1,15 +1,33 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { ledger, bookRequest, currentBook, mutate, refresh } from '../composables/ledger'
 import { reserve } from '../api/idempotency'
 import { readable } from '../api/client'
 import { accountNames, type AccountType } from '../types'
+import { cents, decimal, money } from '../utils/finance'
 import AlertMessage from '../components/AlertMessage.vue'
 const name = ref(''),
   type = ref<AccountType>('bank'),
   opening = ref('0.00'),
   error = ref(''),
   notice = ref('')
+const groups = computed(() => {
+  const accounts = ledger.balances?.items ?? []
+  return [
+    { name: '资金账户', rows: accounts.filter((account) => account.type !== 'credit') },
+    { name: '信用账户', rows: accounts.filter((account) => account.type === 'credit') },
+  ].filter((group) => group.rows.length)
+})
+const totals = computed(() => {
+  let assets = 0n
+  let liabilities = 0n
+  for (const account of ledger.balances?.items ?? []) {
+    const balance = cents(account.balance)
+    if (balance > 0n) assets += balance
+    if (balance < 0n) liabilities -= balance
+  }
+  return { assets: money(decimal(assets)), liabilities: money(decimal(liabilities)) }
+})
 async function submit() {
   error.value = ''
   notice.value = ''
@@ -35,22 +53,45 @@ async function submit() {
 </script>
 <template>
   <section>
-    <div class="section-heading">
-      <div>
-        <h2>资金各有去处</h2>
-        <p>资产为正，信用卡欠款为负。开户余额不计收入。</p>
+    <div class="summary-hero assets-hero">
+      <div class="summary-main">
+        <p class="summary-label">
+          账户净额 <span>{{ currentBook()?.currency }}</span>
+        </p>
+        <strong class="hero-number">{{ money(ledger.balances?.net_balance ?? '—') }}</strong>
+      </div>
+      <div class="summary-period summary-totals">
+        <div>
+          <span>资产余额</span><strong>{{ totals.assets }}</strong>
+        </div>
+        <div>
+          <span>负债余额</span><strong>{{ totals.liabilities }}</strong>
+        </div>
       </div>
     </div>
     <AlertMessage :message="error" /><AlertMessage :message="notice" success />
-    <div id="account-cards" class="account-cards">
-      <article v-for="a in ledger.balances?.items" :key="a.id" class="account-card">
-        <h3>{{ a.name }}</h3>
-        <span class="subtext">{{ accountNames[a.type] }}</span><strong
-          >{{ a.balance }} {{ currentBook()?.currency }}</strong
-        >
-        <p class="hint">开户余额 {{ a.opening_balance }}</p>
+    <div id="account-cards">
+      <article v-for="group in groups" :key="group.name" class="panel">
+        <h2>{{ group.name }}</h2>
+        <ul class="asset-list">
+          <li v-for="account in group.rows" :key="account.id" class="account-card">
+            <span class="entry-icon" aria-hidden="true">{{
+              account.type === 'cash' ? '◉' : '▤'
+            }}</span>
+            <div>
+              <h3>{{ account.name }}</h3>
+              <span class="subtext"
+                >{{ accountNames[account.type] }} · 开户余额
+                {{ money(account.opening_balance) }}</span
+              >
+            </div>
+            <strong :class="{ 'expense-text': cents(account.balance) < 0n }">{{
+              money(account.balance)
+            }}</strong>
+          </li>
+        </ul>
       </article>
-      <p v-if="!ledger.accounts.length" class="hint">还没有资金账户，先添加一个吧。</p>
+      <p v-if="!ledger.accounts.length" class="hint">暂无资金账户。</p>
     </div>
     <article class="panel">
       <h2>添加资金账户</h2>

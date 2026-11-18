@@ -119,6 +119,9 @@ def test_statistics_inclusive_dates_refund_month_and_filters(client, book):
     assert client.get(root + '/balances').json()['net_balance'] == '1040.00'
     assert client.get(root + '/transactions?limit=1&offset=1').json()['total'] == 4
     assert len(client.get(root + '/transactions?limit=1&offset=1').json()['items']) == 1
+    default_order = client.get(root + '/transactions').json()['items']
+    newest_page = client.get(root + '/transactions?sort=newest&limit=2&offset=1').json()['items']
+    assert [row['id'] for row in newest_page] == [row['id'] for row in default_order[::-1][1:3]]
     assert client.get(root + '/transactions?kind=refund').json()['total'] == 1
     assert client.get(root + f"/transactions?account_id={book['cash']}").json()['total'] == 2
     assert client.get(root + '/transactions?limit=201').status_code == 422
