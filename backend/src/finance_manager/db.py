@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 audit_actor = ContextVar("audit_actor", default=None)
 SCHEMA_V1 = """
 CREATE TABLE ledgers (
@@ -173,7 +173,12 @@ INSERT INTO account_links(account_id,shared_account_id) SELECT id,id FROM accoun
 INSERT INTO schema_migrations VALUES(6,strftime('%Y-%m-%dT%H:%M:%SZ','now'));
 PRAGMA user_version=6;
 """
-MIGRATIONS = (SCHEMA_V1, MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5, MIGRATION_6)
+MIGRATION_7 = """
+ALTER TABLE shared_accounts ADD COLUMN archived_at TEXT;
+INSERT INTO schema_migrations VALUES(7,strftime('%Y-%m-%dT%H:%M:%SZ','now'));
+PRAGMA user_version=7;
+"""
+MIGRATIONS = (SCHEMA_V1, MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5, MIGRATION_6, MIGRATION_7)
 SCHEMA = "".join(MIGRATIONS)
 
 

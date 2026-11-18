@@ -4,16 +4,18 @@
 
 | 工作表 | 列（按顺序） | 说明 |
 | --- | --- | --- |
-| 账本 | format_version, currency | 恰一条，版本为 `1` 或 `2`，币种须匹配目标账本 |
-| 资金账户 | external_key, name, type, opening_balance（版本 2 增加 shared_account_key） | type 为 cash/bank/credit/other；opening_balance 是有符号开户余额，允许 0.00，**绝不生成收入流水** |
+| 账本 | format_version, currency | 恰一条，版本为 `1`、`2` 或 `3`，币种须匹配目标账本 |
+| 资金账户 | external_key, name, type, opening_balance（版本 2 增加 shared_account_key，版本 3 另加 account_status） | type 为 cash/bank/credit/other；opening_balance 是有符号开户余额，允许 0.00，**绝不生成收入流水** |
 | 分类 | external_key, name, kind, icon | kind 为 income/expense。icon 可留空，仍可导入旧三列模板。 |
 | 流水 | external_key, kind, date, amount, source_account, destination_account, category, refund_of, memo, status, void_reason | 日期 YYYY-MM-DD；金额正字符串；状态 active/void；void 必须填写原因，active 必须空原因 |
 
-系统模板仍为版本 1，系统导出采用版本 2。版本 2 的 `shared_account_key` 是 32 位小写十六进制字符。同一用户、同一币种的多本导出文件导入同一目标数据库时，共享身份相同的账户只计一次开户余额。资金账户表保留本账本的外部键，流水继续用它引用账户。目标账本已经用同一外部键指向另一身份，或同一身份的名称、类型、开户余额有差异时，整批拒绝。旧版文件继续按账本外部键匹配，跨账本身份需单独核实。
+系统模板为版本 1。系统通常导出版本 2，含停用账户引用时导出版本 3。版本 2 和 3 的 `shared_account_key` 是 32 位小写十六进制字符。同一用户、同一币种的多本导出文件导入同一目标数据库时，共享身份相同的账户只计一次开户余额。资金账户表保留本账本的外部键，流水继续用它引用账户。目标账本已经用同一外部键指向另一身份，或同一身份的名称、类型、开户余额有差异时，整批拒绝。版本 1 文件按账本外部键匹配，跨账本身份需单独核实。
 
 往返导入同一本账本时，同外部键、同内容的流水跳过。把文件导入另一账本会复制其中的流水并归入目标账本，两本账的有效流水都会影响全局余额。合计前应以各账本实际归属选择导入目标。
 
-引用列使用**外部键**。source_account 和 destination_account 使用资金账户 external_key，category 使用分类 external_key，refund_of 使用原支出 external_key。不使用的字段留空。退款分类可空（自动继承）或填写原分类。每种交易的引用组合见 API 文档。退款可以排在原支出之前，导入会先建立原交易，再处理退款。
+版本 3 的 `account_status` 取值为 `active` 或 `archived`。导入可以为目标账本首次引入该停用账户的引用及对应历史流水。目标账本已有该停用账户时，只能重放相同历史流水，新增流水会拒绝。导入不会改动已有账户的停用状态。
+
+引用列使用**外部键**。source_account 和 destination_account 使用资金账户 external_key，category 使用分类 external_key，refund_of 使用原支出 external_key。普通支出、收入和退款的账户可留空。转账和还款需要填写两个不同的账户。退款分类可空（自动继承）或填写原分类。每种交易的引用组合见 API 文档。退款可以排在原支出之前，导入会先建立原交易，再处理退款。
 
 开户余额及分类不会被已有同键记录静默覆盖。账户/分类/流水同键同内容可跳过；同键异内容会使整个批次失败，状态与作废原因差异也视为导入冲突。退款累计校验在写事务中进行，包括当前批次及已有有效退款。历史作废退款不占退款额度，原支出作废时不得存在有效退款。
 

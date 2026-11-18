@@ -44,6 +44,8 @@ export interface Transaction {
   amount: Money
   source_account_id: string | null
   destination_account_id: string | null
+  source_account_archived_name?: string
+  destination_account_archived_name?: string
   category_id: string | null
   refund_of_id: string | null
   memo: string

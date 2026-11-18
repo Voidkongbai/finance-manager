@@ -1,4 +1,4 @@
--- v6 模式参考。既有库请用管理命令 init 迁移。
+-- v7 模式参考。既有库请用管理命令 init 迁移。
 
 CREATE TABLE ledgers (
  id TEXT PRIMARY KEY, name TEXT NOT NULL, currency TEXT NOT NULL,
@@ -161,3 +161,7 @@ INSERT INTO shared_accounts(id,origin_ledger_id,export_key,name,type,opening_cen
 INSERT INTO account_links(account_id,shared_account_id) SELECT id,id FROM accounts;
 INSERT INTO schema_migrations VALUES(6,strftime('%Y-%m-%dT%H:%M:%SZ','now'));
 PRAGMA user_version=6;
+
+ALTER TABLE shared_accounts ADD COLUMN archived_at TEXT;
+INSERT INTO schema_migrations VALUES(7,strftime('%Y-%m-%dT%H:%M:%SZ','now'));
+PRAGMA user_version=7;

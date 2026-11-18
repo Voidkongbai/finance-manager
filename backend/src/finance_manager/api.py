@@ -155,7 +155,8 @@ def create_app(database_path=None, mode=None, public_origin=None):
         with db.reading(path) as c:
             return service.ledger(c, ledger_id)
 
-    @app.get("/api/ledgers/{ledger_id}/accounts", dependencies=auth, tags=["资金账户"])
+    @app.get("/api/ledgers/{ledger_id}/accounts", dependencies=auth, tags=["资金账户"],
+             description="返回当前用户可在该币种账本使用的活跃资金账户。")
     def accounts(ledger_id: str):
         with db.reading(path) as c:
             service.ledger(c, ledger_id)
@@ -242,7 +243,7 @@ def create_app(database_path=None, mode=None, public_origin=None):
     def get_transaction(ledger_id: str, transaction_id: str):
         with db.reading(path) as c:
             service.ledger(c, ledger_id)
-            return service.transaction_output(service.scoped(c, "transactions", ledger_id, transaction_id))
+            return service.transaction_outputs(c, [service.scoped(c, "transactions", ledger_id, transaction_id)])[0]
 
     @app.post("/api/ledgers/{ledger_id}/transactions/{transaction_id}/void", dependencies=auth, tags=["流水"])
     def void(ledger_id: str, transaction_id: str, data: VoidIn):

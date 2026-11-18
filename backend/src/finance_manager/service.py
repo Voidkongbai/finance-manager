@@ -42,19 +42,34 @@ def scoped(c, table, ledger_id, entity_id):
     return dict(row)
 
 
-def transaction_output(row):
+def transaction_output(row, archived_names=None):
     row = dict(row)
     row["amount"] = display(row.pop("amount_cents"))
     row.pop("fingerprint", None)
+    if archived_names:
+        for side in ("source", "destination"):
+            name = archived_names.get(row[f"{side}_account_id"])
+            if name is not None:
+                row[f"{side}_account_archived_name"] = name
     return row
 
 
-def create_account(c, ledger_id, data: AccountIn, *, export_key=None):
+def transaction_outputs(c, rows):
+    rows = list(rows)
+    account_ids = {
+        row[field] for row in rows for field in ("source_account_id", "destination_account_id") if row[field]
+    }
+    names = accounts.archived_names(c, account_ids)
+    return [transaction_output(row, names) for row in rows]
+
+
+def create_account(c, ledger_id, data: AccountIn, *, export_key=None, archive_status=None):
     ledger(c, ledger_id)
-    row, created = accounts.create(c, ledger_id, data, export_key)
+    row, created = accounts.create(c, ledger_id, data, export_key, archive_status)
     if created:
         audit(c, ledger_id, row["id"], "account.create", {
             **data.model_dump(), "shared_account_id": row["shared_account_id"],
+            **({"archived": True} if archive_status == "archived" else {}),
         })
     return row, created
 
@@ -85,7 +100,8 @@ def update_category_icon(c, ledger_id, category_id, icon):
     return {**category, "icon": icon}
 
 
-def create_transaction(c, ledger_id, data: TransactionIn, *, imported_status="active", void_reason="", exact_state=False):
+def create_transaction(c, ledger_id, data: TransactionIn, *, imported_status="active", void_reason="",
+                       exact_state=False, imported_archive_ids=frozenset()):
     ledger(c, ledger_id)
     values = data.model_dump(exclude={"amount"})
     values["amount_cents"] = money(data.amount)
@@ -95,16 +111,18 @@ def create_transaction(c, ledger_id, data: TransactionIn, *, imported_status="ac
     for field, account_id in (("source_account_id", src), ("destination_account_id", dst)):
         if account_id:
             preferred = old[field] if old else None
-            values[field], resolved[field] = accounts.bind(c, ledger_id, account_id, preferred=preferred)
+            values[field], resolved[field] = accounts.bind(
+                c, ledger_id, account_id, preferred=preferred, imported_archive_ids=imported_archive_ids,
+            )
     if cat:
         category = scoped(c, "categories", ledger_id, cat)
     original = None
     if data.kind == "income":
-        valid = dst and not src and cat and not ref
+        valid = not src and cat and not ref
         if cat and category["kind"] != "income":
             raise DomainError("收入必须使用收入分类")
     elif data.kind == "expense":
-        valid = src and not dst and cat and not ref
+        valid = not dst and cat and not ref
         if cat and category["kind"] != "expense":
             raise DomainError("支出必须使用支出分类")
     elif data.kind in {"transfer", "repayment"}:
@@ -115,7 +133,7 @@ def create_transaction(c, ledger_id, data: TransactionIn, *, imported_status="ac
         if data.kind == "repayment" and dst and resolved["destination_account_id"]["type"] != "credit":
             raise DomainError("还款的目标账户必须是信用卡")
     else:
-        valid = dst and not src and ref
+        valid = not src and ref
         if ref:
             original = scoped(c, "transactions", ledger_id, ref)
             if original["kind"] != "expense":
@@ -133,7 +151,7 @@ def create_transaction(c, ledger_id, data: TransactionIn, *, imported_status="ac
             raise DomainError("交易幂等键已存在且内容不同", 409)
         if exact_state and (old["status"] != imported_status or old["void_reason"] != void_reason):
             raise DomainError("交易幂等键相同但作废状态/原因不同", 409)
-        return transaction_output(old), False
+        return transaction_outputs(c, [old])[0], False
     if original and values["amount_cents"] > original["amount_cents"]:
         raise DomainError("退款金额不可超过原支出金额", 409)
     if original and imported_status == "active":
@@ -193,7 +211,7 @@ def list_transactions(c, ledger_id, *, start_date=None, end_date=None, kind=None
     total = c.execute(f"SELECT COUNT(*) FROM transactions WHERE {where}", args).fetchone()[0]
     ordering = "date DESC, id DESC" if sort == "newest" else "date, id"
     rows = c.execute(f"SELECT * FROM transactions WHERE {where} ORDER BY {ordering} LIMIT ? OFFSET ?", [*args, limit, offset])
-    return {"total": total, "limit": limit, "offset": offset, "items": [transaction_output(row) for row in rows]}
+    return {"total": total, "limit": limit, "offset": offset, "items": transaction_outputs(c, rows)}
 
 
 def balances(c, ledger_id, as_of=None):

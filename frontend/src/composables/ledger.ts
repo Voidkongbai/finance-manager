@@ -106,6 +106,7 @@ export const accountById = (id: string | null) =>
   id
     ? ledger.accounts.find((a) => a.shared_account_id === id || a.alias_ids.includes(id))
     : undefined
-export const accountName = (id: string | null) => accountById(id)?.name ?? '—'
+export const accountName = (id: string | null, archivedName?: string) =>
+  archivedName ? `${archivedName}（已停用）` : (accountById(id)?.name ?? '—')
 export const categoryById = (id: string | null) => ledger.categories.find((item) => item.id === id)
 export const categoryName = (id: string | null) => categoryById(id)?.name ?? '—'

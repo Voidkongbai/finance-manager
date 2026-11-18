@@ -30,12 +30,12 @@ def issue(sheet, row, message):
     return {"sheet": sheet, "row": row, "message": message}
 
 
-def write_workbook(data, *, shared_accounts=False):
+def write_workbook(data, *, account_columns=()):
     wb = Workbook()
     wb.remove(wb.active)
     for name, headers in HEADERS.items():
-        if name == "资金账户" and shared_accounts:
-            headers = [*headers, "shared_account_key"]
+        if name == "资金账户":
+            headers = [*headers, *account_columns]
         sheet = wb.create_sheet(name)
         sheet.freeze_panes = "A2"
         sheet.append(headers)
@@ -82,14 +82,21 @@ def export_workbook(c, ledger_id):
     account_keys = {a["id"]: a["external_key"] for a in aliases}
     category_keys = {a["id"]: a["external_key"] for a in categories}
     tx_keys = {a["id"]: a["external_key"] for a in transactions}
+    has_archived = any(a["archived_at"] for a in aliases)
+    account_rows = []
+    for a in aliases:
+        row = [a["external_key"], a["name"], a["type"], display(a["opening_cents"]), a["export_key"]]
+        if has_archived:
+            row.append("archived" if a["archived_at"] else "active")
+        account_rows.append(row)
     content = write_workbook({
-        "账本": [["2", book["currency"]]],
-        "资金账户": [[a["external_key"], a["name"], a["type"], display(a["opening_cents"]), a["export_key"]] for a in aliases],
+        "账本": [["3" if has_archived else "2", book["currency"]]],
+        "资金账户": account_rows,
         "分类": [[a["external_key"], a["name"], a["kind"], a["icon"]] for a in categories],
         "流水": [[a["external_key"], a["kind"], a["date"], display(a["amount_cents"]),
                    account_keys.get(a["source_account_id"], ""), account_keys.get(a["destination_account_id"], ""),
                    category_keys.get(a["category_id"], ""), tx_keys.get(a["refund_of_id"], ""), a["memo"], a["status"], a["void_reason"]] for a in transactions],
-    }, shared_accounts=True)
+    }, account_columns=("shared_account_key", "account_status") if has_archived else ("shared_account_key",))
     with zipfile.ZipFile(BytesIO(content)) as archive:
         expanded = sum(entry.file_size for entry in archive.infolist())
     if len(content) > MAX_BYTES or expanded > MAX_UNCOMPRESSED:
@@ -113,7 +120,7 @@ def parse_workbook(content):
     except Exception as exc:
         raise DomainError("不是有效的 XLSX 文件") from exc
     issues, parsed, count = [], {}, 0
-    has_shared_keys = False
+    account_version = "1"
     try:
         if set(wb.sheetnames) != set(HEADERS):
             raise ExcelError([issue("工作簿", 1, "工作表必须恰为：账本、资金账户、分类、流水")])
@@ -123,9 +130,11 @@ def parse_workbook(content):
             actual = [cell.value for cell in first]
             if name == "分类" and actual == headers[:-1]:
                 headers = headers[:-1]
-            if name == "资金账户" and actual == [*headers, "shared_account_key"]:
-                has_shared_keys = True
-                headers = actual
+            if name == "资金账户":
+                if actual == [*headers, "shared_account_key"]:
+                    account_version, headers = "2", actual
+                elif actual == [*headers, "shared_account_key", "account_status"]:
+                    account_version, headers = "3", actual
             if actual != headers:
                 issues.append(issue(name, 1, "列名或列顺序错误，请使用模板"))
                 continue
@@ -168,10 +177,10 @@ def parse_workbook(content):
         wb.close()
     if issues:
         raise ExcelError(issues[:100])
-    if len(parsed["账本"]) != 1 or parsed["账本"][0][1]["format_version"] not in {"1", "2"}:
-        raise ExcelError([issue("账本", 2, "必须包含一条 format_version 为 1 或 2 的账本元信息")])
-    if has_shared_keys != (parsed["账本"][0][1]["format_version"] == "2"):
-        raise ExcelError([issue("资金账户", 1, "仅格式 2 必须包含 shared_account_key 列")])
+    if len(parsed["账本"]) != 1 or parsed["账本"][0][1]["format_version"] not in {"1", "2", "3"}:
+        raise ExcelError([issue("账本", 2, "必须包含一条 format_version 为 1、2 或 3 的账本元信息")])
+    if account_version != parsed["账本"][0][1]["format_version"]:
+        raise ExcelError([issue("资金账户", 1, "账户列与账本声明的格式版本不一致")])
     return parsed
 
 
@@ -180,15 +189,24 @@ def import_workbook(c, ledger_id, parsed, source_sha256=None):
     if parsed["账本"][0][1]["currency"] != book["currency"]:
         raise ExcelError([issue("账本", 2, "文件币种与目标账本不同")])
     counts = {key: {"inserted": 0, "skipped": 0} for key in ("accounts", "categories", "transactions")}
+    existing_shared_ids = {row["shared_account_id"] for row in accounts.export_aliases(c, ledger_id)}
+    imported_archive_ids = set()
     sheet, row_number = "账本", 2
     try:
         sheet = "资金账户"
         for row_number, values in parsed[sheet]:
             values = dict(values)
             export_key = values.pop("shared_account_key", None)
+            archive_status = values.pop("account_status", None)
             if export_key is not None and not re.fullmatch(r"[0-9a-f]{32}", export_key):
                 raise ValueError("shared_account_key 必须是 32 位小写十六进制字符")
-            _, created = service.create_account(c, ledger_id, AccountIn.model_validate(values), export_key=export_key)
+            if archive_status not in {None, "active", "archived"}:
+                raise ValueError("account_status 必须为 active 或 archived")
+            account, created = service.create_account(
+                c, ledger_id, AccountIn.model_validate(values), export_key=export_key, archive_status=archive_status,
+            )
+            if created and archive_status == "archived" and account["shared_account_id"] not in existing_shared_ids:
+                imported_archive_ids.add(account["id"])
             counts["accounts"]["inserted" if created else "skipped"] += 1
         sheet = "分类"
         for row_number, values in parsed[sheet]:
@@ -196,7 +214,7 @@ def import_workbook(c, ledger_id, parsed, source_sha256=None):
                 values = {key: value for key, value in values.items() if key != "icon"}
             _, created = service.create_category(c, ledger_id, CategoryIn.model_validate(values))
             counts["categories"]["inserted" if created else "skipped"] += 1
-        account_keys = accounts.transaction_keys(c, ledger_id)
+        account_keys = {row["external_key"]: row["id"] for row in accounts.export_aliases(c, ledger_id)}
         categories = {r["external_key"]: r["id"] for r in c.execute("SELECT * FROM categories WHERE ledger_id=?", (ledger_id,))}
         txs = {r["external_key"]: r["id"] for r in c.execute("SELECT * FROM transactions WHERE ledger_id=?", (ledger_id,))}
         sheet = "流水"
@@ -221,7 +239,8 @@ def import_workbook(c, ledger_id, parsed, source_sha256=None):
                     raise ValueError(f"{field} 外部键 {key!r} 不存在于当前账本或本批导入")
                 values[new_field] = mapping.get(key)
             created_row, created = service.create_transaction(
-                c, ledger_id, TransactionIn.model_validate(values), imported_status=status, void_reason=reason, exact_state=True,
+                c, ledger_id, TransactionIn.model_validate(values), imported_status=status, void_reason=reason,
+                exact_state=True, imported_archive_ids=imported_archive_ids,
             )
             txs[values["external_key"]] = created_row["id"]
             counts["transactions"]["inserted" if created else "skipped"] += 1

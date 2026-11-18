@@ -1,4 +1,4 @@
-"""离线盘点、预检和显式合并旧资金账户。"""
+"""离线盘点、预检、合并和停用资金账户。"""
 from collections import defaultdict
 from pathlib import Path
 from datetime import datetime, timezone
@@ -15,7 +15,7 @@ def _inventory(c, username):
     if not user:
         raise ValueError("用户不存在")
     rows = c.execute("""
-        SELECT s.id,s.name,s.type,s.opening_cents,s.merged_into_id,origin.currency,
+        SELECT s.id,s.name,s.type,s.opening_cents,s.merged_into_id,s.archived_at,s.origin_ledger_id,origin.currency,
                a.id AS alias_id,a.external_key,book.id AS ledger_id,book.name AS ledger_name
         FROM ledgers AS origin
         JOIN shared_accounts AS s ON s.origin_ledger_id=origin.id
@@ -28,7 +28,7 @@ def _inventory(c, username):
     items = {}
     for row in rows:
         item = items.setdefault(row["id"], {
-            **{key: row[key] for key in ("id", "name", "type", "currency", "merged_into_id")},
+            **{key: row[key] for key in ("id", "name", "type", "currency", "merged_into_id", "archived_at", "origin_ledger_id")},
             "opening_balance": display(row["opening_cents"]), "aliases": [],
         })
         if row["alias_id"] is not None:
@@ -57,7 +57,7 @@ def plan(c, username):
     items = _inventory(c, username)
     by_name = defaultdict(list)
     for item in items.values():
-        if item["merged_into_id"] is None:
+        if item["merged_into_id"] is None and item["archived_at"] is None:
             by_name[(item["currency"], item["name"])].append(item)
     candidates, kept = [], []
     for matching in by_name.values():
@@ -86,6 +86,8 @@ def _validate(c, username, groups):
         if any(account_id not in items for account_id in ids):
             raise ValueError("映射含不存在、未认领或非指定用户的账户 ID")
         first, *rest = [items[account_id] for account_id in ids]
+        if any(item["archived_at"] for item in (first, *rest)):
+            raise ValueError("不能合并已停用的账户")
         if first["merged_into_id"] or any(item["merged_into_id"] not in (None, first["id"]) for item in rest):
             raise ValueError("映射含已归并到其他账户的 ID")
         active = [item for item in rest if item["merged_into_id"] is None]
@@ -119,3 +121,60 @@ def merge(path, username, groups, *, dry_run=False, destination=None):
                     "retained_id": target["id"], "merged_ids": [item["id"] for item in sources],
                 })
         return {"dry_run": False, "groups": mappings, "backup": backup}
+
+
+def _archive_report(c, username, account_ids):
+    if not account_ids or len(set(account_ids)) != len(account_ids):
+        raise ValueError("请提供不重复的共享账户 ID")
+    items = _inventory(c, username)
+    report = []
+    for account_id in account_ids:
+        item = items.get(account_id)
+        if item is None or item["merged_into_id"] is not None:
+            raise ValueError("只能停用指定用户名下存在且未并入其他账户的共享账户 ID")
+        counts = dict(c.execute("""
+            SELECT kind,COUNT(*) FROM transactions
+            WHERE source_account_id IN (SELECT account_id FROM account_links WHERE shared_account_id=?)
+               OR destination_account_id IN (SELECT account_id FROM account_links WHERE shared_account_id=?)
+            GROUP BY kind
+        """, (account_id, account_id)))
+        recurring_bills = c.execute("""
+            SELECT COUNT(*) FROM recurring_bills AS b JOIN account_links AS l ON l.account_id=b.account_id
+            WHERE l.shared_account_id=?
+        """, (account_id,)).fetchone()[0]
+        report.append({
+            **item, "transactions": sum(counts.values()), "transactions_by_kind": counts,
+            "recurring_bills": recurring_bills,
+        })
+    return report
+
+
+def archive(path, username, account_ids, *, dry_run=False, destination=None):
+    if dry_run:
+        with db.reading(path) as c:
+            return {"dry_run": True, "accounts": _archive_report(c, username, account_ids), "backup": None}
+    with db.transaction(path) as c:
+        report = _archive_report(c, username, account_ids)
+        pending = [item for item in report if item["archived_at"] is None]
+        if not pending:
+            return {"dry_run": False, "accounts": report, "backup": None}
+        for item in pending:
+            if item["recurring_bills"]:
+                raise ValueError(f"账户 {item['id']} 仍被周期计划引用，请先更换扣款账户")
+        if destination is None:
+            stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+            destination = str(Path(path).resolve().parent / f"pre-account-archive-{stamp}-{uuid4().hex[:8]}.sqlite3")
+        backup = db.backup(path, destination)
+        archived_at = db.now()
+        for item in pending:
+            account_id = item["id"]
+            c.execute("UPDATE shared_accounts SET archived_at=? WHERE id=?", (archived_at, account_id))
+            item["archived_at"] = archived_at
+            affected_ledgers = {item["origin_ledger_id"], *(ref["ledger_id"] for ref in item["aliases"])}
+            for ledger_id in sorted(affected_ledgers):
+                service.audit(c, ledger_id, account_id, "account.archive.offline", {
+                    "archived_at": archived_at, "transactions": item["transactions"],
+                    "transactions_by_kind": item["transactions_by_kind"],
+                    "alias_ids": [ref["alias_id"] for ref in item["aliases"] if ref["ledger_id"] == ledger_id],
+                })
+        return {"dry_run": False, "accounts": report, "backup": backup}

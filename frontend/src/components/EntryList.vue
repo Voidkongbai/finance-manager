@@ -18,10 +18,12 @@ const groups = computed(() => {
 })
 const glyphs = { income: '↙', expense: '↗', transfer: '↔', repayment: '↶', refund: '↩' }
 function accountLabel(row: Transaction) {
-  return [row.source_account_id, row.destination_account_id]
-    .filter(Boolean)
-    .map(accountName)
-    .join(' → ')
+  const names = []
+  if (row.source_account_id)
+    names.push(accountName(row.source_account_id, row.source_account_archived_name))
+  if (row.destination_account_id)
+    names.push(accountName(row.destination_account_id, row.destination_account_archived_name))
+  return names.length ? names.join(' → ') : '未选账户'
 }
 </script>
 

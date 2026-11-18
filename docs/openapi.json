@@ -479,7 +479,8 @@
               }
             }
           }
-        }
+        },
+        "description": "返回当前用户可在该币种账本使用的活跃资金账户。"
       },
       "post": {
         "tags": [
@@ -2763,7 +2764,8 @@
                 "type": "null"
               }
             ],
-            "title": "Source Account Id"
+            "title": "Source Account Id",
+            "description": "支出可省略或传 null，转账和还款必填。"
           },
           "destination_account_id": {
             "anyOf": [
@@ -2776,7 +2778,8 @@
                 "type": "null"
               }
             ],
-            "title": "Destination Account Id"
+            "title": "Destination Account Id",
+            "description": "收入和退款可省略或传 null，转账和还款必填。"
           },
           "category_id": {
             "anyOf": [

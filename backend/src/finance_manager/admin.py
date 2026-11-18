@@ -87,6 +87,11 @@ def main():
     command.add_argument('mapping', type=Path, help='JSON 二维数组，每组首项为保留的账户 ID')
     command.add_argument('--dry-run', action='store_true')
     command.add_argument('--backup', help='可选的新备份路径，默认在数据库同目录创建')
+    command = commands.add_parser('shared-accounts-archive', help='预检或停用明确指定的共享账户，保留历史流水')
+    command.add_argument('username')
+    command.add_argument('--account-id', action='append', required=True, help='共享账户 ID，可重复指定多个')
+    command.add_argument('--dry-run', action='store_true')
+    command.add_argument('--backup', help='可选的新备份路径，默认在数据库同目录创建')
     command = commands.add_parser('read-token-issue', help='签发指定账本的 v1 只读令牌')
     command.add_argument('username')
     command.add_argument('--ledger-id', action='append', required=True)
@@ -98,7 +103,7 @@ def main():
     command.add_argument('token_id')
     args = parser.parse_args()
     try:
-        if args.action in {"shared-accounts-plan", "shared-accounts-merge"} and not Path(args.database).is_file():
+        if args.action in {"shared-accounts-plan", "shared-accounts-merge", "shared-accounts-archive"} and not Path(args.database).is_file():
             raise ValueError("数据库不存在，请检查 --database 路径")
         if args.action == "init":
             db.initialize(args.database)
@@ -112,6 +117,11 @@ def main():
             result = account_migration.merge(
                 args.database, args.username, json.loads(args.mapping.read_text(encoding="utf-8")),
                 dry_run=args.dry_run, destination=args.backup,
+            )
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+        elif args.action == 'shared-accounts-archive':
+            result = account_migration.archive(
+                args.database, args.username, args.account_id, dry_run=args.dry_run, destination=args.backup,
             )
             print(json.dumps(result, ensure_ascii=False, indent=2))
         elif args.action == 'read-token-issue':

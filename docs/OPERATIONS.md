@@ -53,6 +53,23 @@ v5 升级至 v6 会先做 SQLite 一致性备份，为每条原账户建立独�
 
 仅可分配尚无归属账本给已有启用用户，不隐式转移已有归属。新建网页账本自动归登录者。
 
+## 批量停用指定资金账户
+
+v6 升级至 v7 会自动生成 `pre-migrate-*.sqlite3`，并增加账户停用时间。先停止当前服务，备份真实库，在备份副本上演练。以下命令的 `$ledger_db` 指向待操作的 SQLite 文件，`$ledger_owner` 填写账本所属用户名，账户变量填入核实后的共享账户 ID。
+
+```bash
+./scripts/manage.sh --database "$ledger_db" init
+./scripts/manage.sh --database "$ledger_db" shared-accounts-plan "$ledger_owner"
+./scripts/manage.sh --database "$ledger_db" shared-accounts-archive "$ledger_owner" \
+  --account-id "$account_a" --account-id "$account_b" --dry-run
+./scripts/manage.sh --database "$ledger_db" shared-accounts-archive "$ledger_owner" \
+  --account-id "$account_a" --account-id "$account_b"
+```
+
+预检输出账户名、币种、开户余额、流水总数及分类型数量、周期计划引用数和停用时间。按已确认清单核对输出。存在周期计划引用时整批拒绝，须先更换相关计划的扣款账户。执行时在写锁内重新核对，先生成 `pre-account-archive-*.sqlite3`，再停用整批并写入 `account.archive.offline` 审计。重复执行返回已停用状态。
+
+应用后核对总流水笔数、历史账户 ID、收支汇总及其他账户余额。活跃账户目录与资产页移除停用账户，历史流水显示账户原名并标记已停用。回滚本次操作时按离线恢复流程使用停用前的 v7 备份。操作完成后用新版本启动服务。
+
 ## 一致性备份
 
 ```bash

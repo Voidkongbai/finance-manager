@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import {
   ledger,
   bookRequest,
+  accountById,
   accountName,
   categoryName,
   currentBook,
@@ -35,7 +36,8 @@ const kind = ref<Kind>(props.refundTarget ? 'refund' : 'expense'),
   notice = ref(''),
   expenses = ref<Transaction[]>([]),
   loadingRefunds = ref(false)
-const needSource = computed(() => ['expense', 'transfer', 'repayment'].includes(kind.value))
+const pairedAccounts = computed(() => kind.value === 'transfer' || kind.value === 'repayment')
+const needSource = computed(() => kind.value === 'expense' || pairedAccounts.value)
 const needCategory = computed(() => ['expense', 'income'].includes(kind.value))
 const original = computed(() => expenses.value.find((t) => t.id === refund.value))
 let refundVersion = 0
@@ -73,7 +75,7 @@ watch(
     if (!value) return
     amount.value = ''
     memo.value = ''
-    destination.value = value.source_account_id ?? ''
+    destination.value = accountById(value.source_account_id)?.shared_account_id ?? ''
     date.value = dateKey()
     if (kind.value !== 'refund') kind.value = 'refund'
     else await loadExpenses(value.id)
@@ -101,8 +103,11 @@ async function submit(event: Event) {
     amount: amount.value,
     memo: memo.value,
   }
-  if (needSource.value) payload.source_account_id = source.value
-  if (kind.value !== 'expense') payload.destination_account_id = destination.value
+  const sourceAccount = accountById(source.value)
+  const destinationAccount = accountById(destination.value)
+  if (needSource.value && sourceAccount) payload.source_account_id = sourceAccount.shared_account_id
+  if (kind.value !== 'expense' && destinationAccount)
+    payload.destination_account_id = destinationAccount.shared_account_id
   if (needCategory.value) payload.category_id = category.value
   if (kind.value === 'refund') payload.refund_of_id = refund.value
   try {
@@ -168,11 +173,17 @@ async function submit(event: Event) {
             placeholder="0.00"
           /><small>填写正数，最多两位小数</small></label
         ><label v-if="needSource"
-          >转出账户<AccountSelect v-model="source" name="source_account_id" /></label
+          >{{ pairedAccounts ? '转出账户' : '付款账户（选填）'
+          }}<AccountSelect
+            v-model="source"
+            name="source_account_id"
+            :optional="!pairedAccounts" /></label
         ><label v-if="kind !== 'expense'"
-          >转入账户<AccountSelect
+          >{{ pairedAccounts ? '转入账户' : '收款账户（选填）'
+          }}<AccountSelect
             v-model="destination"
             name="destination_account_id"
+            :optional="!pairedAccounts"
             :credit-only="kind === 'repayment'"
         /></label>
         <fieldset v-if="quick && needCategory" class="record-categories wide">
@@ -211,8 +222,13 @@ async function submit(event: Event) {
           >原始支出<select v-model="refund" name="refund_of_id" required :disabled="loadingRefunds">
             <option value="">{{ loadingRefunds ? '加载中…' : '请选择原支出' }}</option>
             <option v-for="item in expenses" :key="item.id" :value="item.id">
-              {{ item.date }} · {{ accountName(item.source_account_id) }} · {{ item.amount }} ·
-              {{ item.memo.slice(0, 35) }}
+              {{ item.date }} ·
+              {{
+                item.source_account_id
+                  ? accountName(item.source_account_id, item.source_account_archived_name)
+                  : '未选账户'
+              }}
+              · {{ item.amount }} · {{ item.memo.slice(0, 35) }}
             </option></select
           ><small
             >{{

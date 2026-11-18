@@ -136,8 +136,12 @@ class TransactionIn(Keyed):
     kind: Literal["income", "expense", "transfer", "repayment", "refund"]
     date: str
     amount: str
-    source_account_id: str | None = Field(default=None, min_length=1, max_length=80)
-    destination_account_id: str | None = Field(default=None, min_length=1, max_length=80)
+    source_account_id: str | None = Field(
+        default=None, min_length=1, max_length=80, description="支出可省略或传 null，转账和还款必填。",
+    )
+    destination_account_id: str | None = Field(
+        default=None, min_length=1, max_length=80, description="收入和退款可省略或传 null，转账和还款必填。",
+    )
     category_id: str | None = Field(default=None, min_length=1, max_length=80)
     refund_of_id: str | None = Field(default=None, min_length=1, max_length=80)
     memo: str = Field(default="", max_length=1000)
