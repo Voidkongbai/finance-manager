@@ -1774,10 +1774,24 @@ meter[data-color='expense']::-moz-meter-bar {
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.statistics-filters .range-panel {
-  background: #f6f5ef;
+.statistics-periods {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
   margin-top: 16px;
-  margin-bottom: 0;
+}
+.statistics-periods .switch-group {
+  flex-wrap: wrap;
+}
+.statistics-periods .switch-group button {
+  min-height: 44px;
+  white-space: nowrap;
+}
+.statistics-periods .range-panel {
+  width: 100%;
+  background: #f6f5ef;
+  margin: 0;
 }
 .statistics-group + .statistics-group {
   margin-top: 24px;
