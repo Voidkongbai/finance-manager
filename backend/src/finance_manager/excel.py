@@ -1,12 +1,13 @@
-"""受限的 XLSX 数据交换格式 v1；外部键解耦数据库内部 UUID。"""
+"""受限的 XLSX 数据交换格式，使用外部键与可携带的账户身份。"""
 from io import BytesIO
+import re
 import zipfile
 
 from openpyxl import Workbook, load_workbook
 from pydantic import ValidationError
 
 from .models import AccountIn, CategoryIn, DomainError, TransactionIn, VoidIn, display, safe_text
-from . import service
+from . import accounts, service
 
 MAX_BYTES = 5 * 1024 * 1024
 MAX_UNCOMPRESSED = 40 * 1024 * 1024
@@ -29,10 +30,12 @@ def issue(sheet, row, message):
     return {"sheet": sheet, "row": row, "message": message}
 
 
-def write_workbook(data):
+def write_workbook(data, *, shared_accounts=False):
     wb = Workbook()
     wb.remove(wb.active)
     for name, headers in HEADERS.items():
+        if name == "资金账户" and shared_accounts:
+            headers = [*headers, "shared_account_key"]
         sheet = wb.create_sheet(name)
         sheet.freeze_panes = "A2"
         sheet.append(headers)
@@ -71,22 +74,22 @@ def template(currency="CNY", example=False):
 
 def export_workbook(c, ledger_id):
     book = service.ledger(c, ledger_id)
-    accounts = [dict(r) for r in c.execute("SELECT * FROM accounts WHERE ledger_id=? ORDER BY external_key", (ledger_id,))]
+    aliases = list(accounts.export_aliases(c, ledger_id))
     categories = [dict(r) for r in c.execute("SELECT * FROM categories WHERE ledger_id=? ORDER BY external_key", (ledger_id,))]
     transactions = [dict(r) for r in c.execute("SELECT * FROM transactions WHERE ledger_id=? ORDER BY date,external_key", (ledger_id,))]
-    if len(accounts) + len(categories) + len(transactions) > MAX_ROWS:
+    if len(aliases) + len(categories) + len(transactions) > MAX_ROWS:
         raise DomainError("导出超过 10000 条总记录限制，请分账本或使用数据库备份", 413)
-    account_keys = {a["id"]: a["external_key"] for a in accounts}
+    account_keys = {a["id"]: a["external_key"] for a in aliases}
     category_keys = {a["id"]: a["external_key"] for a in categories}
     tx_keys = {a["id"]: a["external_key"] for a in transactions}
     content = write_workbook({
-        "账本": [["1", book["currency"]]],
-        "资金账户": [[a["external_key"], a["name"], a["type"], display(a["opening_cents"])] for a in accounts],
+        "账本": [["2", book["currency"]]],
+        "资金账户": [[a["external_key"], a["name"], a["type"], display(a["opening_cents"]), a["export_key"]] for a in aliases],
         "分类": [[a["external_key"], a["name"], a["kind"], a["icon"]] for a in categories],
         "流水": [[a["external_key"], a["kind"], a["date"], display(a["amount_cents"]),
                    account_keys.get(a["source_account_id"], ""), account_keys.get(a["destination_account_id"], ""),
                    category_keys.get(a["category_id"], ""), tx_keys.get(a["refund_of_id"], ""), a["memo"], a["status"], a["void_reason"]] for a in transactions],
-    })
+    }, shared_accounts=True)
     with zipfile.ZipFile(BytesIO(content)) as archive:
         expanded = sum(entry.file_size for entry in archive.infolist())
     if len(content) > MAX_BYTES or expanded > MAX_UNCOMPRESSED:
@@ -110,6 +113,7 @@ def parse_workbook(content):
     except Exception as exc:
         raise DomainError("不是有效的 XLSX 文件") from exc
     issues, parsed, count = [], {}, 0
+    has_shared_keys = False
     try:
         if set(wb.sheetnames) != set(HEADERS):
             raise ExcelError([issue("工作簿", 1, "工作表必须恰为：账本、资金账户、分类、流水")])
@@ -119,6 +123,9 @@ def parse_workbook(content):
             actual = [cell.value for cell in first]
             if name == "分类" and actual == headers[:-1]:
                 headers = headers[:-1]
+            if name == "资金账户" and actual == [*headers, "shared_account_key"]:
+                has_shared_keys = True
+                headers = actual
             if actual != headers:
                 issues.append(issue(name, 1, "列名或列顺序错误，请使用模板"))
                 continue
@@ -161,8 +168,10 @@ def parse_workbook(content):
         wb.close()
     if issues:
         raise ExcelError(issues[:100])
-    if len(parsed["账本"]) != 1 or parsed["账本"][0][1]["format_version"] != "1":
-        raise ExcelError([issue("账本", 2, "必须包含一条 format_version 为 1 的账本元信息")])
+    if len(parsed["账本"]) != 1 or parsed["账本"][0][1]["format_version"] not in {"1", "2"}:
+        raise ExcelError([issue("账本", 2, "必须包含一条 format_version 为 1 或 2 的账本元信息")])
+    if has_shared_keys != (parsed["账本"][0][1]["format_version"] == "2"):
+        raise ExcelError([issue("资金账户", 1, "仅格式 2 必须包含 shared_account_key 列")])
     return parsed
 
 
@@ -173,16 +182,21 @@ def import_workbook(c, ledger_id, parsed, source_sha256=None):
     counts = {key: {"inserted": 0, "skipped": 0} for key in ("accounts", "categories", "transactions")}
     sheet, row_number = "账本", 2
     try:
-        for sheet, count_key, model, creator in [
-            ("资金账户", "accounts", AccountIn, service.create_account),
-            ("分类", "categories", CategoryIn, service.create_category),
-        ]:
-            for row_number, values in parsed[sheet]:
-                if sheet == "分类" and not values.get("icon"):
-                    values = {key: value for key, value in values.items() if key != "icon"}
-                _, created = creator(c, ledger_id, model.model_validate(values))
-                counts[count_key]["inserted" if created else "skipped"] += 1
-        accounts = {r["external_key"]: r["id"] for r in c.execute("SELECT * FROM accounts WHERE ledger_id=?", (ledger_id,))}
+        sheet = "资金账户"
+        for row_number, values in parsed[sheet]:
+            values = dict(values)
+            export_key = values.pop("shared_account_key", None)
+            if export_key is not None and not re.fullmatch(r"[0-9a-f]{32}", export_key):
+                raise ValueError("shared_account_key 必须是 32 位小写十六进制字符")
+            _, created = service.create_account(c, ledger_id, AccountIn.model_validate(values), export_key=export_key)
+            counts["accounts"]["inserted" if created else "skipped"] += 1
+        sheet = "分类"
+        for row_number, values in parsed[sheet]:
+            if not values.get("icon"):
+                values = {key: value for key, value in values.items() if key != "icon"}
+            _, created = service.create_category(c, ledger_id, CategoryIn.model_validate(values))
+            counts["categories"]["inserted" if created else "skipped"] += 1
+        account_keys = accounts.transaction_keys(c, ledger_id)
         categories = {r["external_key"]: r["id"] for r in c.execute("SELECT * FROM categories WHERE ledger_id=?", (ledger_id,))}
         txs = {r["external_key"]: r["id"] for r in c.execute("SELECT * FROM transactions WHERE ledger_id=?", (ledger_id,))}
         sheet = "流水"
@@ -198,8 +212,8 @@ def import_workbook(c, ledger_id, parsed, source_sha256=None):
             elif reason:
                 raise ValueError("有效流水不可有作废原因")
             for field, mapping, new_field in [
-                ("source_account", accounts, "source_account_id"),
-                ("destination_account", accounts, "destination_account_id"),
+                ("source_account", account_keys, "source_account_id"),
+                ("destination_account", account_keys, "destination_account_id"),
                 ("category", categories, "category_id"), ("refund_of", txs, "refund_of_id"),
             ]:
                 key = values.pop(field)
@@ -212,7 +226,7 @@ def import_workbook(c, ledger_id, parsed, source_sha256=None):
             txs[values["external_key"]] = created_row["id"]
             counts["transactions"]["inserted" if created else "skipped"] += 1
         service.audit(c, ledger_id, ledger_id, "excel.import", {
-            "counts": counts, "source_sha256": source_sha256, "format_version": "1",
+            "counts": counts, "source_sha256": source_sha256, "format_version": parsed["账本"][0][1]["format_version"],
             "source_rows": {sheet_name: [{"row": number, "external_key": values["external_key"]}
                                        for number, values in parsed[sheet_name]]
                             for sheet_name in ("资金账户", "分类", "流水")},

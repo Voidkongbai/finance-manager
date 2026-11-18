@@ -3,7 +3,7 @@ from calendar import monthrange
 from datetime import date
 import re
 
-from . import service
+from . import accounts, service
 from .models import DomainError, TransactionIn, display, iso_date, money
 
 
@@ -42,8 +42,7 @@ def output(row):
     return result
 
 
-def check_references(connection, ledger_id, account_id, category_id):
-    service.scoped(connection, "accounts", ledger_id, account_id)
+def check_category(connection, ledger_id, category_id):
     category = service.scoped(connection, "categories", ledger_id, category_id)
     if category["kind"] != "expense":
         raise DomainError("周期账单须选择支出分类")
@@ -56,11 +55,13 @@ def create(connection, ledger_id, data):
         "SELECT * FROM recurring_bills WHERE ledger_id=? AND external_key=?",
         (ledger_id, data.external_key),
     ).fetchone()
+    check_category(connection, ledger_id, data.category_id)
+    fields["account_id"], _ = accounts.bind(connection, ledger_id, data.account_id,
+                                             preferred=old["account_id"] if old else None)
     if old:
         if any(old[key] != value for key, value in fields.items()):
             raise DomainError("周期账单外部键已存在且内容不同", 409)
         return output(old), False
-    check_references(connection, ledger_id, data.account_id, data.category_id)
     bill = {"id": service.identifier(), "ledger_id": ledger_id, "active": 1, **fields}
     connection.execute(
         "INSERT INTO recurring_bills (id,ledger_id,external_key,name,first_due_date,amount_cents,account_id,"
@@ -74,8 +75,9 @@ def create(connection, ledger_id, data):
 
 def update(connection, ledger_id, bill_id, data):
     bill = service.scoped(connection, "recurring_bills", ledger_id, bill_id)
-    check_references(connection, ledger_id, data.account_id, data.category_id)
+    check_category(connection, ledger_id, data.category_id)
     changes = data.model_dump(exclude={"amount"}, exclude_none=True)
+    changes["account_id"], _ = accounts.bind(connection, ledger_id, data.account_id, preferred=bill["account_id"])
     changes["amount_cents"] = money(data.amount)
     interval_changed = any(
         key in changes and changes[key] != bill[key] for key in ("interval_unit", "interval_count")

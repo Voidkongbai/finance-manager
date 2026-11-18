@@ -16,11 +16,17 @@ export interface Ledger {
   currency: string
   owner_user_id: string
 }
-export interface Account {
+export interface AccountIdentity {
   id: string
-  external_key: string
   name: string
   type: AccountType
+  origin_ledger_name: string
+  origin_external_key: string
+}
+export interface Account extends AccountIdentity {
+  shared_account_id: string
+  alias_ids: string[]
+  external_key: string
   opening_balance: Money
 }
 export interface Category {
@@ -60,9 +66,16 @@ export interface Page<T> {
   offset: number
   items: T[]
 }
-export interface Balances {
+export interface AssetGroup {
+  currency: string
   net_balance: Money
-  items: (Account & { balance: Money })[]
+  assets: Money
+  liabilities: Money
+  items: (AccountIdentity & { opening_balance: Money; balance: Money })[]
+}
+export interface GlobalBalances {
+  as_of: string | null
+  groups: AssetGroup[]
 }
 export interface Totals {
   income: Money

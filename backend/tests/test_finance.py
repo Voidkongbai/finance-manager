@@ -54,7 +54,7 @@ def test_book_isolation_and_category_type(client, book):
     other_root = f"/api/ledgers/{other['id']}"
     other_account = post(client, other_root + '/accounts', {'external_key': 'bank', 'name': '另一账户'})['item']['id']
     other_category = post(client, other_root + '/categories', {'external_key': 'food', 'name': '另一分类', 'kind': 'expense'})['item']['id']
-    assert tx(client, book, source_account_id=other_account).status_code == 422
+    assert tx(client, book, key='shared-account', source_account_id=other_account).status_code == 200
     assert tx(client, book, category_id=other_category).status_code == 422
     assert tx(client, book, category_id=book['income']).status_code == 422
     original = tx(client, book).json()['item']

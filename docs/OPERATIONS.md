@@ -25,6 +25,25 @@ v3 升级至 v4 时，启动或运行 `init` 会先用 SQLite backup API 在数�
 
 v4 升级至 v5 时，沿用同目录预迁移备份和单一事务，新增只读令牌及其授权账本关系，迁移后默认无令牌。需回退时，停止服务，用匹配 v4 的代码和迁移前备份先恢复到独立副本并核验。令牌的签发与吊销见 [支出只读 API v1](READ_API_V1.md)。
 
+v5 升级至 v6 会先做 SQLite 一致性备份，为每条原账户建立独立的共享身份。原账本账户 ID、外部键、开户金额、流水指纹和周期账单引用都保留。未认领账本中的账户随账本归属生效。同名账户始终需要核实身份后再合并。
+
+### 将已核实的历史账户合并
+
+以本机 demo 的 `.demo/demo.sqlite3` 为例，从项目根目录执行。对原库操作前，先用 `backup` 写到一个新文件，并在该副本上按下列步骤演练。
+
+```bash
+./scripts/manage.sh --database .demo/demo.sqlite3 init
+./scripts/manage.sh --database .demo/demo.sqlite3 shared-accounts-plan demo
+./scripts/manage.sh --database .demo/demo.sqlite3 shared-accounts-merge demo /绝对路径/reviewed-groups.json --dry-run
+./scripts/manage.sh --database .demo/demo.sqlite3 shared-accounts-merge demo /绝对路径/reviewed-groups.json
+```
+
+盘点输出含账本、原引用 ID、原外部键、币种、类型、开户余额以及候选或保留原因。按已核实的关系制作 JSON 二维数组，例如 `[["保留账户ID", "并入账户ID"]]`。实库需从盘点输出取 ID，并核对两本 CNY 账本的 16 个引用及已确认的 6 组对应关系。6 组应用后应剩 10 个共享账户，仍能按原账本核对各 2971、216 笔流水。保留双方的账本引用和旧 ID，账本的未指定账户保留原引用与独立身份。零开户余额是导入占位。
+
+候选仅代表技术条件相符。正式应用前用 `--dry-run` 校验你提交的映射。每组须属于同用户同币种，同名同类型、开户余额均为零，且每本账最多有一个引用。类型、开户余额、账本引用冲突的账户保留各自身份，两个占位名称“未指定”和“未指定账户”禁止合并。归属不明的账本可通过 `unclaimed-ledgers` 盘点。实际合并会在写锁内先保存独立的 `pre-account-merge-*.sqlite3`，随后整批提交，并报告备份路径。已应用的相同映射可以重跑。
+
+应用后核对账本流水数、全局共享账户数、余额和旧 ID 的筛选结果。`init` 迁移和合并分别有各自备份。回滚合并时先停服务，再用下文的 `restore` 和合并前的 v6 备份。恢复会撤销登录会话和支出令牌。回滚 v6 模式时用迁移前备份和原版本代码，在独立副本核验后切换。恢复会把财务数据还原到备份时点。
+
 旧账本无归属，迁移后不可被网页用户读取，也不会让首位访客接管。明确查看并分配：
 
 ```bash

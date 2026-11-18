@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { bookRequest, currentBook, ledger } from '../composables/ledger'
 import { readable } from '../api/client'
 import type { Page, Transaction } from '../types'
@@ -10,6 +10,11 @@ import EntryList from '../components/EntryList.vue'
 const entries = ref<Transaction[]>([])
 const busy = ref(true)
 const error = ref('')
+const assetBalance = computed(
+  () =>
+    ledger.globalBalances?.groups.find((group) => group.currency === currentBook()?.currency)
+      ?.net_balance,
+)
 
 onMounted(async () => {
   try {
@@ -28,10 +33,10 @@ onMounted(async () => {
     <div class="summary-hero">
       <div class="summary-main">
         <p class="summary-label">
-          账户净额 <span>{{ currentBook()?.currency }}</span>
+          全局账户净额 <span>{{ currentBook()?.currency }}</span>
         </p>
         <strong id="metric-balance" class="hero-number">{{
-          money(ledger.balances?.net_balance ?? '—')
+          money(assetBalance ?? (ledger.globalBalances ? '0.00' : '—'))
         }}</strong>
         <RouterLink to="/accounts" class="summary-link"
           >查看资金账户 <span aria-hidden="true">↗</span></RouterLink

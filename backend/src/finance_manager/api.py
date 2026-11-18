@@ -18,10 +18,11 @@ from starlette.concurrency import run_in_threadpool
 from . import security
 from .request_security import RequestSecurityMiddleware
 
+from . import accounts as funding_accounts
 from . import db, excel, read_api, recurring, service
 from .limits import BodyLimitMiddleware
 from .models import (
-    AccountIn, CategoryIconIn, CategoryIn, DomainError, LedgerIn, RecurringBillCreated,
+    AccountIn, CategoryIconIn, CategoryIn, DomainError, GlobalBalances, LedgerIn, RecurringBillCreated,
     RecurringBillIn, RecurringBillOut, RecurringBillUpdate, RecurringEntryIn, RecurringMonth,
     TransactionIn, VoidIn,
 )
@@ -158,7 +159,7 @@ def create_app(database_path=None, mode=None, public_origin=None):
     def accounts(ledger_id: str):
         with db.reading(path) as c:
             service.ledger(c, ledger_id)
-            return [service.account_output(r) for r in c.execute("SELECT * FROM accounts WHERE ledger_id=? ORDER BY external_key", (ledger_id,))]
+            return funding_accounts.list_for_ledger(c, ledger_id)
 
     @app.post("/api/ledgers/{ledger_id}/accounts", dependencies=auth, tags=["资金账户"])
     def add_account(ledger_id: str, data: AccountIn):
@@ -252,6 +253,14 @@ def create_app(database_path=None, mode=None, public_origin=None):
     def balances(ledger_id: str, as_of: date | None = None):
         with db.reading(path) as c:
             return service.balances(c, ledger_id, str(as_of) if as_of else None)
+
+    @app.get("/api/balances", dependencies=auth, tags=["统计"], response_model=GlobalBalances)
+    def global_balances(
+        request: Request, as_of: Annotated[date | None, Query(description="含当日的记账日期上限")] = None,
+    ):
+        """按币种返回登录用户的所有资金账户与余额，每个共享账户只计一次开户余额。"""
+        with db.reading(path) as c:
+            return funding_accounts.balance_groups(c, request.state.user["id"], str(as_of) if as_of else None)
 
     @app.get("/api/statistics", dependencies=auth, tags=["统计"])
     def combined_statistics(request: Request, ledger_id: Annotated[list[str] | None, Query()] = None,

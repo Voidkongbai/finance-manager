@@ -4,6 +4,7 @@ import json
 import sqlite3
 from uuid import uuid4
 
+from . import accounts
 from .db import now, audit_actor
 from .models import AccountIn, CategoryIn, DomainError, LedgerIn, TransactionIn, display, money
 
@@ -34,17 +35,11 @@ def create_ledger(c, data: LedgerIn, owner_user_id: str):
 
 
 def scoped(c, table, ledger_id, entity_id):
-    assert table in {"accounts", "categories", "transactions", "recurring_bills"}
+    assert table in {"categories", "transactions", "recurring_bills"}
     row = c.execute(f"SELECT * FROM {table} WHERE ledger_id=? AND id=?", (ledger_id, entity_id)).fetchone()
     if row is None:
         raise DomainError(f"{table} 引用不存在或不属于当前账本", 422)
     return dict(row)
-
-
-def account_output(row):
-    row = dict(row)
-    row["opening_balance"] = display(row.pop("opening_cents"))
-    return row
 
 
 def transaction_output(row):
@@ -54,18 +49,14 @@ def transaction_output(row):
     return row
 
 
-def create_account(c, ledger_id, data: AccountIn):
+def create_account(c, ledger_id, data: AccountIn, *, export_key=None):
     ledger(c, ledger_id)
-    values = {**data.model_dump(exclude={"opening_balance"}), "opening_cents": money(data.opening_balance, signed=True, zero=True)}
-    old = c.execute("SELECT * FROM accounts WHERE ledger_id=? AND external_key=?", (ledger_id, data.external_key)).fetchone()
-    if old:
-        if any(old[key] != value for key, value in values.items()):
-            raise DomainError("账户外部键已存在且内容不同", 409)
-        return account_output(old), False
-    row = {"id": identifier(), "ledger_id": ledger_id, **values}
-    c.execute("INSERT INTO accounts VALUES(:id,:ledger_id,:external_key,:name,:type,:opening_cents)", row)
-    audit(c, ledger_id, row["id"], "account.create", data.model_dump())
-    return account_output(row), True
+    row, created = accounts.create(c, ledger_id, data, export_key)
+    if created:
+        audit(c, ledger_id, row["id"], "account.create", {
+            **data.model_dump(), "shared_account_id": row["shared_account_id"],
+        })
+    return row, created
 
 
 def create_category(c, ledger_id, data: CategoryIn):
@@ -99,9 +90,12 @@ def create_transaction(c, ledger_id, data: TransactionIn, *, imported_status="ac
     values = data.model_dump(exclude={"amount"})
     values["amount_cents"] = money(data.amount)
     src, dst, cat, ref = data.source_account_id, data.destination_account_id, data.category_id, data.refund_of_id
-    for account in (src, dst):
-        if account:
-            scoped(c, "accounts", ledger_id, account)
+    old = c.execute("SELECT * FROM transactions WHERE ledger_id=? AND external_key=?", (ledger_id, data.external_key)).fetchone()
+    resolved = {}
+    for field, account_id in (("source_account_id", src), ("destination_account_id", dst)):
+        if account_id:
+            preferred = old[field] if old else None
+            values[field], resolved[field] = accounts.bind(c, ledger_id, account_id, preferred=preferred)
     if cat:
         category = scoped(c, "categories", ledger_id, cat)
     original = None
@@ -114,8 +108,11 @@ def create_transaction(c, ledger_id, data: TransactionIn, *, imported_status="ac
         if cat and category["kind"] != "expense":
             raise DomainError("支出必须使用支出分类")
     elif data.kind in {"transfer", "repayment"}:
-        valid = src and dst and src != dst and not cat and not ref
-        if data.kind == "repayment" and dst and scoped(c, "accounts", ledger_id, dst)["type"] != "credit":
+        valid = (
+            src and dst and not cat and not ref
+            and resolved["source_account_id"]["id"] != resolved["destination_account_id"]["id"]
+        )
+        if data.kind == "repayment" and dst and resolved["destination_account_id"]["type"] != "credit":
             raise DomainError("还款的目标账户必须是信用卡")
     else:
         valid = dst and not src and ref
@@ -131,7 +128,6 @@ def create_transaction(c, ledger_id, data: TransactionIn, *, imported_status="ac
     if not valid:
         raise DomainError("交易账户/分类/原支出字段与类型不匹配；转出转入账户必须不同")
     digest = hashlib.sha256(json.dumps(values, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
-    old = c.execute("SELECT * FROM transactions WHERE ledger_id=? AND external_key=?", (ledger_id, data.external_key)).fetchone()
     if old:
         if old["fingerprint"] != digest:
             raise DomainError("交易幂等键已存在且内容不同", 409)
@@ -187,9 +183,10 @@ def list_transactions(c, ledger_id, *, start_date=None, end_date=None, kind=None
         conditions.append("status=?")
         args.append(status)
     if account_id:
-        scoped(c, "accounts", ledger_id, account_id)
-        conditions.append("(source_account_id=? OR destination_account_id=?)")
-        args.extend([account_id, account_id])
+        shared_id = accounts.resolve(c, ledger_id, account_id)["id"]
+        conditions.append("""(source_account_id IN (SELECT account_id FROM account_links WHERE shared_account_id=?)
+                           OR destination_account_id IN (SELECT account_id FROM account_links WHERE shared_account_id=?))""")
+        args.extend([shared_id, shared_id])
     if category_id:
         scoped(c, "categories", ledger_id, category_id)
     where = " AND ".join(conditions)
@@ -201,19 +198,7 @@ def list_transactions(c, ledger_id, *, start_date=None, end_date=None, kind=None
 
 def balances(c, ledger_id, as_of=None):
     ledger(c, ledger_id)
-    accounts = [dict(row) for row in c.execute("SELECT * FROM accounts WHERE ledger_id=? ORDER BY external_key", (ledger_id,))]
-    amounts = {a["id"]: a["opening_cents"] for a in accounts}
-    sql, args = "SELECT * FROM transactions WHERE ledger_id=? AND status='active'", [ledger_id]
-    if as_of:
-        sql += " AND date<=?"
-        args.append(as_of)
-    for row in c.execute(sql, args):
-        if row["source_account_id"]:
-            amounts[row["source_account_id"]] -= row["amount_cents"]
-        if row["destination_account_id"]:
-            amounts[row["destination_account_id"]] += row["amount_cents"]
-    return {"as_of": as_of, "net_balance": display(sum(amounts.values())), "items": [
-        {**account_output(a), "balance": display(amounts[a["id"]])} for a in accounts]}
+    return accounts.ledger_balances(c, ledger_id, as_of)
 
 
 def statistics(c, ledger_id, start_date=None, end_date=None):

@@ -20,21 +20,31 @@
 | --- | --- |
 | GET/POST /api/ledgers | 本人的账本列表/创建；新账本归创建者 |
 | GET 空后缀 | 本账本详情 |
-| GET/POST /accounts、/categories | 账户/分类列表和幂等创建 |
+| GET/POST /accounts、/categories | 可用资金账户/账本分类列表和幂等创建 |
 | GET/POST /transactions | 查询与幂等录入 |
 | GET /transactions/{id} | 详情 |
 | POST /transactions/{id}/void | JSON `{reason}`，保留审计 |
-| GET /balances?as_of=YYYY-MM-DD | 开户余额加截至日有效流水；省略则全部 |
+| GET /balances?as_of=YYYY-MM-DD | 兼容接口，返回本账本已有引用的账户及截至日的本账本有效流水 |
 | GET /statistics?start_date=...&end_date=... | 收入、原支出、退款、净支出、净收入及月份/分类统计 |
 | GET /audit?limit=50&offset=0 | 本账本审计，含操作者id；旧审计操作者NULL |
 | GET /excel/template?example=true、/excel/export | 模板/合成示例/导出 |
 | POST /excel/import?dry_run=true或false | multipart file，先预览再显式提交 |
 
+## 资金账户与全局余额
+
+登录后调用 `GET /api/balances?as_of=YYYY-MM-DD`，返回 `as_of` 和 `groups`。省略日期时返回全部有效流水计算的余额。每个有账户的币种返回一组，含 `currency`、`assets`（正余额之和）、`liabilities`（负余额绝对值之和）、`net_balance`（资产减负债）和 `items`。每项含共享账户 `id`、`currency`、`name`、`type`、`opening_balance`、`balance`、`origin_ledger_name` 和 `origin_external_key`。日期包含当日，开户余额视为期初。作废流水排除，退款增加实际收款账户余额，转账和还款同时记两端。此接口使用登录会话授权。
+
+同一用户的同币种账本共享账户目录。账户用 `GET /accounts` 返回的 `shared_account_id` 稳定标识，可提交给流水、周期账单和 `account_id` 筛选。每项 `alias_ids` 包含当前账本已有的账户引用 ID，`id` 优先返回该账本已有引用。尚未建立引用时，`id` 为共享 ID，`external_key` 为候选外部键。历史流水和周期账单继续返回原引用 ID，客户端可通过 `alias_ids` 反查。账户首次用于该账本时建立引用。
+
+`GET /api/ledgers/{ledger_id}/balances` 提供单账本兼容口径，按本账本已有的账户引用计入开户余额和本账本流水。跨账本资产合计使用 `GET /api/balances`，每个共享账户的开户余额只计一次。新建账户沿用账本级外部键幂等规则。同名账户可各自独立。
+
+## 流水与收支统计
+
 跨账本收支可用 `GET /api/statistics`。省略 `ledger_id` 时统计当前用户全部账本，也可重复传入 `ledger_id` 指定账本。支持相同的日期范围。返回账本数量及各币种的合计、月份和分类数据，同币种内同名且同收支类型的分类合并。任何指定账本无权访问时返回 404。
 
 流水过滤start_date、end_date、kind、account_id、category_id、status=active/void/all；分页limit为1..200、offset≥0。起止日期均包含。排序默认 `sort=oldest`，查看最新流水可使用 `sort=newest`。
 
-金额字符串例如`"12.30"`，内部整数分；income要求destination_account_id和收入category_id，expense要求source_account_id和支出category_id，transfer/repayment要求不同的转出/转入账户且无分类（还款目标信用卡），refund要求destination_account_id、有效原支出refund_of_id，可省略分类自动继承。账户及引用都必须属于当前账本。自动external_key由网页生成；同键同规范内容返回created:false，异内容409。
+金额字符串例如`"12.30"`，内部整数分；income要求destination_account_id和收入category_id，expense要求source_account_id和支出category_id，transfer/repayment要求不同的转出/转入账户且无分类（还款目标信用卡），refund要求destination_account_id、有效原支出refund_of_id，可省略分类自动继承。资金账户须属于当前登录用户和账本币种，分类及原支出引用须属于当前账本。自动external_key由网页生成；同键同规范内容返回created:false，异内容409。
 
 开户余额独立，不计收入；资产为正欠款为负；退款累计不可超原支出，退款不能早于原支出且按退款发生日冲减。原支出有有效退款时不能作废。手续费单记支出。
 

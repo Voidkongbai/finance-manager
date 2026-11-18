@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 audit_actor = ContextVar("audit_actor", default=None)
 SCHEMA_V1 = """
 CREATE TABLE ledgers (
@@ -148,7 +148,32 @@ CREATE TABLE read_token_ledgers (
 INSERT INTO schema_migrations VALUES(5,strftime('%Y-%m-%dT%H:%M:%SZ','now'));
 PRAGMA user_version=5;
 """
-MIGRATIONS = (SCHEMA_V1, MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5)
+MIGRATION_6 = """
+CREATE TABLE shared_accounts (
+ id TEXT PRIMARY KEY,
+ origin_ledger_id TEXT NOT NULL REFERENCES ledgers(id),
+ export_key TEXT NOT NULL,
+ name TEXT NOT NULL,
+ type TEXT NOT NULL CHECK(type IN ('cash','bank','credit','other')),
+ opening_cents INTEGER NOT NULL CHECK(abs(opening_cents)<=99999999999999),
+ merged_into_id TEXT REFERENCES shared_accounts(id),
+ CHECK(merged_into_id IS NULL OR merged_into_id<>id)
+);
+CREATE INDEX shared_account_origin ON shared_accounts(origin_ledger_id);
+CREATE INDEX shared_account_export ON shared_accounts(export_key);
+CREATE INDEX shared_account_merge ON shared_accounts(merged_into_id);
+CREATE TABLE account_links (
+ account_id TEXT PRIMARY KEY REFERENCES accounts(id),
+ shared_account_id TEXT NOT NULL REFERENCES shared_accounts(id)
+);
+CREATE INDEX account_link_shared ON account_links(shared_account_id);
+INSERT INTO shared_accounts(id,origin_ledger_id,export_key,name,type,opening_cents)
+ SELECT id,ledger_id,lower(hex(randomblob(16))),name,type,opening_cents FROM accounts;
+INSERT INTO account_links(account_id,shared_account_id) SELECT id,id FROM accounts;
+INSERT INTO schema_migrations VALUES(6,strftime('%Y-%m-%dT%H:%M:%SZ','now'));
+PRAGMA user_version=6;
+"""
+MIGRATIONS = (SCHEMA_V1, MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5, MIGRATION_6)
 SCHEMA = "".join(MIGRATIONS)
 
 

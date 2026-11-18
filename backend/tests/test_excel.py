@@ -139,10 +139,11 @@ def test_invalid_workbook_errors(client, book, case):
         if case == 'refund_limit': wb['流水']['D5'] = '50.01'
     # 使用新账本，避免示例账户与 fixture 账户开账余额冲突。
     root = '/api/ledgers/' + post(client, '/api/ledgers', {'name': '错误输入'})['id']
+    before = client.get(root + '/accounts').json()
     response = upload(client, root, modify(excel.template(example=True), change), False)
     assert response.status_code in (422, 409), response.text
     assert response.json().get('issues')
-    assert client.get(root + '/accounts').json() == []
+    assert client.get(root + '/accounts').json() == before
 
 
 def test_limits_and_corrupt_files(client, book, monkeypatch):

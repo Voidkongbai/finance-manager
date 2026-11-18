@@ -2424,6 +2424,77 @@
           }
         }
       }
+    },
+    "/api/balances": {
+      "get": {
+        "tags": [
+          "统计"
+        ],
+        "summary": "Global Balances",
+        "description": "按币种返回登录用户的所有资金账户与余额，每个共享账户只计一次开户余额。",
+        "operationId": "global_balances_api_balances_get",
+        "parameters": [
+          {
+            "name": "as_of",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "含当日的记账日期上限",
+              "title": "As Of"
+            },
+            "description": "含当日的记账日期上限"
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "写操作必需的会话绑定CSRF，GET可留空",
+              "title": "X-Csrf-Token"
+            },
+            "description": "写操作必需的会话绑定CSRF，GET可留空"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GlobalBalances"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -3698,6 +3769,125 @@
           "message"
         ],
         "title": "ValidationIssue"
+      },
+      "AssetBalance": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "cash",
+              "bank",
+              "credit",
+              "other"
+            ],
+            "title": "Type"
+          },
+          "opening_balance": {
+            "type": "string",
+            "title": "Opening Balance"
+          },
+          "balance": {
+            "type": "string",
+            "title": "Balance"
+          },
+          "origin_ledger_name": {
+            "type": "string",
+            "title": "Origin Ledger Name"
+          },
+          "origin_external_key": {
+            "type": "string",
+            "title": "Origin External Key"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "currency",
+          "name",
+          "type",
+          "opening_balance",
+          "balance",
+          "origin_ledger_name",
+          "origin_external_key"
+        ],
+        "title": "AssetBalance"
+      },
+      "AssetBalanceGroup": {
+        "properties": {
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          },
+          "assets": {
+            "type": "string",
+            "title": "Assets"
+          },
+          "liabilities": {
+            "type": "string",
+            "title": "Liabilities"
+          },
+          "net_balance": {
+            "type": "string",
+            "title": "Net Balance"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AssetBalance"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "currency",
+          "assets",
+          "liabilities",
+          "net_balance",
+          "items"
+        ],
+        "title": "AssetBalanceGroup"
+      },
+      "GlobalBalances": {
+        "properties": {
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/AssetBalanceGroup"
+            },
+            "type": "array",
+            "title": "Groups"
+          }
+        },
+        "type": "object",
+        "required": [
+          "as_of",
+          "groups"
+        ],
+        "title": "GlobalBalances"
       }
     },
     "securitySchemes": {

@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 
 from finance_manager import db, security, service
 from finance_manager.api import create_app
-from finance_manager.models import TransactionIn
+from finance_manager.models import money
 from conftest import post, sign_in
 
 
@@ -191,20 +191,21 @@ def test_v3_migration_preserves_paid_and_void_entries_audit_and_wal(tmp_path):
                 ('corrected', '2024-02-29', '2024-03-01', '10.01', False),
                 ('voided', '2024-03-31', '2024-03-31', '11', True),
             ):
-                transaction, _ = service.create_transaction(connection, 'book', TransactionIn(
-                    external_key=key, kind='expense', source_account_id='bank', category_id='power',
-                    date=paid, amount=amount, memo='旧月付',
-                ))
+                connection.execute("""
+                    INSERT INTO transactions(id,ledger_id,external_key,kind,date,amount_cents,
+                        source_account_id,category_id,memo,fingerprint,created_at)
+                    VALUES(?,'book',?,'expense',?,?,'bank','power','旧月付','v3-fixture','2024-01-01')
+                """, (key, key, paid, money(amount)))
                 connection.execute(
                     """INSERT INTO recurring_entries VALUES('book','bill',?,?,?)
                        ON CONFLICT(bill_id,month) DO UPDATE SET transaction_id=excluded.transaction_id""",
-                    (due[:7], due, transaction['id']),
+                    (due[:7], due, key),
                 )
                 service.audit(connection, 'book', 'bill', 'recurring.confirm', {
-                    'month': due[:7], 'due_date': due, 'transaction_id': transaction['id'],
+                    'month': due[:7], 'due_date': due, 'transaction_id': key,
                 })
                 if voided:
-                    service.void_transaction(connection, 'book', transaction['id'], '旧流水作废')
+                    service.void_transaction(connection, 'book', key, '旧流水作废')
         snapshots = {
             table: [tuple(row) for row in old.execute(f'SELECT * FROM {table} ORDER BY id')]
             for table in ('ledgers', 'accounts', 'categories', 'transactions', 'audit_events')

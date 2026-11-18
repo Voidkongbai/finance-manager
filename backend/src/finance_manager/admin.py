@@ -10,7 +10,7 @@ import sqlite3
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from . import db, read_access, security
+from . import account_migration, db, read_access, security
 
 
 def validate(path):
@@ -24,7 +24,7 @@ def validate(path):
             raise ValueError("外键校验失败")
         if c.execute("PRAGMA user_version").fetchone()[0] != db.SCHEMA_VERSION:
             raise ValueError("备份模式版本与当前程序不一致，请使用配套版本")
-        for table in ("ledgers", "accounts", "categories", "transactions", "audit_events", "users", "auth_sessions", "login_challenges", "login_attempts", "security_events", "schema_migrations", "recurring_bills", "recurring_entries", "read_tokens", "read_token_ledgers"):
+        for table in ("ledgers", "accounts", "categories", "transactions", "audit_events", "users", "auth_sessions", "login_challenges", "login_attempts", "security_events", "schema_migrations", "recurring_bills", "recurring_entries", "read_tokens", "read_token_ledgers", "shared_accounts", "account_links"):
             c.execute(f"SELECT 1 FROM {table} LIMIT 1")
 
 
@@ -80,6 +80,13 @@ def main():
     command = commands.add_parser('claim-ledger', help='将未认领旧账本明确分配给已有有效用户')
     command.add_argument('ledger_id')
     command.add_argument('username')
+    command = commands.add_parser('shared-accounts-plan', help='盘点已认领用户的历史资金账户并列出待核实候选组')
+    command.add_argument('username')
+    command = commands.add_parser('shared-accounts-merge', help='预检或应用明确的共享账户 ID 映射')
+    command.add_argument('username')
+    command.add_argument('mapping', type=Path, help='JSON 二维数组，每组首项为保留的账户 ID')
+    command.add_argument('--dry-run', action='store_true')
+    command.add_argument('--backup', help='可选的新备份路径，默认在数据库同目录创建')
     command = commands.add_parser('read-token-issue', help='签发指定账本的 v1 只读令牌')
     command.add_argument('username')
     command.add_argument('--ledger-id', action='append', required=True)
@@ -91,11 +98,22 @@ def main():
     command.add_argument('token_id')
     args = parser.parse_args()
     try:
+        if args.action in {"shared-accounts-plan", "shared-accounts-merge"} and not Path(args.database).is_file():
+            raise ValueError("数据库不存在，请检查 --database 路径")
         if args.action == "init":
             db.initialize(args.database)
             print(f"数据库初始化成功，模式版本 {db.SCHEMA_VERSION}")
         elif args.action == "backup":
             print("备份已验证：" + db.backup(args.database, args.destination))
+        elif args.action == 'shared-accounts-plan':
+            with db.reading(args.database) as c:
+                print(json.dumps(account_migration.plan(c, args.username), ensure_ascii=False, indent=2))
+        elif args.action == 'shared-accounts-merge':
+            result = account_migration.merge(
+                args.database, args.username, json.loads(args.mapping.read_text(encoding="utf-8")),
+                dry_run=args.dry_run, destination=args.backup,
+            )
+            print(json.dumps(result, ensure_ascii=False, indent=2))
         elif args.action == 'read-token-issue':
             result = read_access.issue(args.database, args.username, args.ledger_id, args.hours, args.output)
             print(json.dumps(result, ensure_ascii=False))

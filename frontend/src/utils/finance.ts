@@ -1,3 +1,4 @@
+import type { AccountIdentity } from '../types'
 export function dateKey(date = new Date()) {
   return [
     String(date.getFullYear()).padStart(4, '0'),
@@ -42,4 +43,20 @@ export function calendarAmount(value: bigint) {
   const tenths = (magnitude * 10n + unit / 2n) / unit
   const fraction = tenths % 10n
   return String(tenths / 10n) + (fraction ? '.' + fraction : '') + label
+}
+
+export function accountLabels(rows: AccountIdentity[]) {
+  const counts = new Map<string, number>()
+  for (const row of rows) {
+    const key = JSON.stringify([row.name, row.type])
+    counts.set(key, (counts.get(key) ?? 0) + 1)
+  }
+  return new Map(
+    rows.map((row) => [
+      row.id,
+      (counts.get(JSON.stringify([row.name, row.type])) ?? 0) > 1
+        ? `${row.name} · ${row.origin_ledger_name} / ${row.origin_external_key}`
+        : row.name,
+    ]),
+  )
 }

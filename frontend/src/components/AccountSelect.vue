@@ -1,22 +1,25 @@
 <script setup lang="ts">
-import { ledger } from '../composables/ledger'
+import { computed } from 'vue'
+import { accountById, ledger } from '../composables/ledger'
 import { accountNames } from '../types'
+import { accountLabels } from '../utils/finance'
+const labels = computed(() => accountLabels(ledger.accounts))
 defineProps<{ modelValue: string; creditOnly?: boolean; all?: boolean }>()
 defineEmits<{ 'update:modelValue': [value: string] }>()
 </script>
 <template>
   <select
-    :value="modelValue"
+    :value="accountById(modelValue)?.shared_account_id ?? modelValue"
     :required="!all"
     @change="$emit('update:modelValue', ($event.target as HTMLSelectElement).value)"
   >
     <option value="">{{ all ? '全部账户' : '请选择账户' }}</option>
     <option
       v-for="account in ledger.accounts.filter((a) => !creditOnly || a.type === 'credit')"
-      :key="account.id"
-      :value="account.id"
+      :key="account.shared_account_id"
+      :value="account.shared_account_id"
     >
-      {{ account.name }} · {{ accountNames[account.type] }}
+      {{ labels.get(account.id) }} · {{ accountNames[account.type] }}
     </option>
   </select>
 </template>

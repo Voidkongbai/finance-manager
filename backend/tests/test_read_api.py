@@ -305,7 +305,7 @@ def test_v4_migration_and_runtime_openapi_match(tmp_path):
         c.execute("INSERT INTO ledgers(id,name,currency,created_at) VALUES('v4','历史合成账本','CNY','2026-01-01')")
         c.commit()
     with serve(path) as base, httpx.Client(base_url=base, trust_env=False) as client:
-        assert client.get('/health').json()['schema_version'] == 5
+        assert client.get('/health').json()['schema_version'] == db.SCHEMA_VERSION
         assert client.get(V1 + '/ledgers').status_code == 401
         schema = client.get('/openapi.json').json()
         published = Path(__file__).resolve().parents[2] / 'docs' / 'openapi.json'

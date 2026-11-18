@@ -58,6 +58,30 @@ class LedgerIn(Input):
         return value
 
 
+class AssetBalance(BaseModel):
+    id: str
+    currency: str
+    name: str
+    type: Literal["cash", "bank", "credit", "other"]
+    opening_balance: str
+    balance: str
+    origin_ledger_name: str
+    origin_external_key: str
+
+
+class AssetBalanceGroup(BaseModel):
+    currency: str
+    assets: str
+    liabilities: str
+    net_balance: str
+    items: list[AssetBalance]
+
+
+class GlobalBalances(BaseModel):
+    as_of: date | None
+    groups: list[AssetBalanceGroup]
+
+
 class Keyed(Input):
     external_key: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$")
 

@@ -1,15 +1,19 @@
-# Excel 交换格式 v1
+# Excel 交换格式
 
 仅接受 `.xlsx`。模板和合成示例在 `examples/`，也可按账本币种从 API 下载。每个工作簿只包含四张固定工作表，列名及顺序必须一致；所有单元格（包括金额、日期及版本号）设置为**文本**。不使用 Excel 数值日期、不依靠单元格显示格式推测金额精度，不接受公式、宏或外部链接。
 
 | 工作表 | 列（按顺序） | 说明 |
 | --- | --- | --- |
-| 账本 | format_version, currency | 恰一条：`1`、`CNY` 等；必须匹配目标账本币种，不创建账本 |
-| 资金账户 | external_key, name, type, opening_balance | type 为 cash/bank/credit/other；opening_balance 是有符号开户余额，允许 0.00，**绝不生成收入流水** |
+| 账本 | format_version, currency | 恰一条，版本为 `1` 或 `2`，币种须匹配目标账本 |
+| 资金账户 | external_key, name, type, opening_balance（版本 2 增加 shared_account_key） | type 为 cash/bank/credit/other；opening_balance 是有符号开户余额，允许 0.00，**绝不生成收入流水** |
 | 分类 | external_key, name, kind, icon | kind 为 income/expense。icon 可留空，仍可导入旧三列模板。 |
 | 流水 | external_key, kind, date, amount, source_account, destination_account, category, refund_of, memo, status, void_reason | 日期 YYYY-MM-DD；金额正字符串；状态 active/void；void 必须填写原因，active 必须空原因 |
 
-引用列填**外部键**，不是 UUID：source_account/destination_account 引用资金账户 external_key；category 引用分类 external_key；refund_of 引用原支出 external_key。不使用的字段留空。退款分类可空（自动继承）或填写原分类。每种交易的引用组合见 API 文档。退款可以排在原支出之前，导入会先建立原交易，再处理退款。
+系统模板仍为版本 1，系统导出采用版本 2。版本 2 的 `shared_account_key` 是 32 位小写十六进制字符。同一用户、同一币种的多本导出文件导入同一目标数据库时，共享身份相同的账户只计一次开户余额。资金账户表保留本账本的外部键，流水继续用它引用账户。目标账本已经用同一外部键指向另一身份，或同一身份的名称、类型、开户余额有差异时，整批拒绝。旧版文件继续按账本外部键匹配，跨账本身份需单独核实。
+
+往返导入同一本账本时，同外部键、同内容的流水跳过。把文件导入另一账本会复制其中的流水并归入目标账本，两本账的有效流水都会影响全局余额。合计前应以各账本实际归属选择导入目标。
+
+引用列使用**外部键**。source_account 和 destination_account 使用资金账户 external_key，category 使用分类 external_key，refund_of 使用原支出 external_key。不使用的字段留空。退款分类可空（自动继承）或填写原分类。每种交易的引用组合见 API 文档。退款可以排在原支出之前，导入会先建立原交易，再处理退款。
 
 开户余额及分类不会被已有同键记录静默覆盖。账户/分类/流水同键同内容可跳过；同键异内容会使整个批次失败，状态与作废原因差异也视为导入冲突。退款累计校验在写事务中进行，包括当前批次及已有有效退款。历史作废退款不占退款额度，原支出作废时不得存在有效退款。
 

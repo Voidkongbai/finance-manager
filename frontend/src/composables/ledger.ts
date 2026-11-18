@@ -1,13 +1,13 @@
 import { reactive } from 'vue'
 import { request, identityGeneration } from '../api/client'
 import { onIdentityReset } from './auth'
-import type { Account, Balances, Category, Ledger, Statistics } from '../types'
+import type { Account, Category, GlobalBalances, Ledger, Statistics } from '../types'
 export const ledger = reactive({
   books: [] as Ledger[],
   id: '',
   accounts: [] as Account[],
   categories: [] as Category[],
-  balances: null as Balances | null,
+  globalBalances: null as GlobalBalances | null,
   stats: null as Statistics | null,
   loading: false,
   writing: false,
@@ -23,7 +23,7 @@ function reset() {
   ledger.id = ''
   ledger.accounts = []
   ledger.categories = []
-  ledger.balances = null
+  ledger.globalBalances = null
   ledger.stats = null
   ledger.error = ''
   ledger.loading = false
@@ -80,14 +80,14 @@ export async function refresh() {
   if (!c.id) return
   ledger.loading = true
   try {
-    const [accounts, categories, balances, stats] = await Promise.all([
+    const [accounts, categories, globalBalances, stats] = await Promise.all([
       bookRequest<Account[]>('/accounts', {}, c),
       bookRequest<Category[]>('/categories', {}, c),
-      bookRequest<Balances>('/balances', {}, c),
+      request<GlobalBalances>('/api/balances', { signal: c.signal }),
       bookRequest<Statistics>('/statistics', {}, c),
     ])
     if (!valid(c)) return
-    Object.assign(ledger, { accounts, categories, balances, stats })
+    Object.assign(ledger, { accounts, categories, globalBalances, stats })
   } finally {
     if (valid(c)) ledger.loading = false
   }
@@ -102,7 +102,10 @@ export async function mutate<T>(action: (c: ReturnType<typeof scope>) => Promise
     if (valid(c)) ledger.writing = false
   }
 }
-export const accountName = (id: string | null) =>
-  ledger.accounts.find((a) => a.id === id)?.name ?? '—'
+export const accountById = (id: string | null) =>
+  id
+    ? ledger.accounts.find((a) => a.shared_account_id === id || a.alias_ids.includes(id))
+    : undefined
+export const accountName = (id: string | null) => accountById(id)?.name ?? '—'
 export const categoryById = (id: string | null) => ledger.categories.find((item) => item.id === id)
 export const categoryName = (id: string | null) => categoryById(id)?.name ?? '—'

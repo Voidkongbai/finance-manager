@@ -1,4 +1,4 @@
--- v5 模式参考。既有库请用管理命令 init 迁移。
+-- v6 模式参考。既有库请用管理命令 init 迁移。
 
 CREATE TABLE ledgers (
  id TEXT PRIMARY KEY, name TEXT NOT NULL, currency TEXT NOT NULL,
@@ -50,6 +50,7 @@ CREATE TABLE audit_events (
 CREATE INDEX audit_ledger ON audit_events(ledger_id,id);
 PRAGMA user_version=1;
 
+
 CREATE TABLE users (
  id TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE COLLATE NOCASE,
  password_hash TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)),
@@ -78,6 +79,7 @@ INSERT INTO schema_migrations VALUES(1,strftime('%Y-%m-%dT%H:%M:%SZ','now'));
 INSERT INTO schema_migrations VALUES(2,strftime('%Y-%m-%dT%H:%M:%SZ','now'));
 PRAGMA user_version=2;
 
+
 ALTER TABLE categories ADD COLUMN icon TEXT NOT NULL DEFAULT 'tag';
 CREATE TABLE recurring_bills (
  id TEXT PRIMARY KEY, ledger_id TEXT NOT NULL REFERENCES ledgers(id),
@@ -99,6 +101,7 @@ CREATE TABLE recurring_entries (
 INSERT INTO schema_migrations VALUES(3,strftime('%Y-%m-%dT%H:%M:%SZ','now'));
 PRAGMA user_version=3;
 
+
 ALTER TABLE recurring_bills ADD COLUMN interval_unit TEXT NOT NULL DEFAULT 'month'
  CHECK(interval_unit IN ('day','week','month','year'));
 ALTER TABLE recurring_bills ADD COLUMN interval_count INTEGER NOT NULL DEFAULT 1
@@ -118,6 +121,7 @@ CREATE INDEX recurring_entries_month ON recurring_entries(ledger_id,due_date);
 INSERT INTO schema_migrations VALUES(4,strftime('%Y-%m-%dT%H:%M:%SZ','now'));
 PRAGMA user_version=4;
 
+
 CREATE TABLE read_tokens (
  id TEXT PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE,
  user_id TEXT NOT NULL REFERENCES users(id),
@@ -132,3 +136,28 @@ CREATE TABLE read_token_ledgers (
 );
 INSERT INTO schema_migrations VALUES(5,strftime('%Y-%m-%dT%H:%M:%SZ','now'));
 PRAGMA user_version=5;
+
+
+CREATE TABLE shared_accounts (
+ id TEXT PRIMARY KEY,
+ origin_ledger_id TEXT NOT NULL REFERENCES ledgers(id),
+ export_key TEXT NOT NULL,
+ name TEXT NOT NULL,
+ type TEXT NOT NULL CHECK(type IN ('cash','bank','credit','other')),
+ opening_cents INTEGER NOT NULL CHECK(abs(opening_cents)<=99999999999999),
+ merged_into_id TEXT REFERENCES shared_accounts(id),
+ CHECK(merged_into_id IS NULL OR merged_into_id<>id)
+);
+CREATE INDEX shared_account_origin ON shared_accounts(origin_ledger_id);
+CREATE INDEX shared_account_export ON shared_accounts(export_key);
+CREATE INDEX shared_account_merge ON shared_accounts(merged_into_id);
+CREATE TABLE account_links (
+ account_id TEXT PRIMARY KEY REFERENCES accounts(id),
+ shared_account_id TEXT NOT NULL REFERENCES shared_accounts(id)
+);
+CREATE INDEX account_link_shared ON account_links(shared_account_id);
+INSERT INTO shared_accounts(id,origin_ledger_id,export_key,name,type,opening_cents)
+ SELECT id,ledger_id,lower(hex(randomblob(16))),name,type,opening_cents FROM accounts;
+INSERT INTO account_links(account_id,shared_account_id) SELECT id,id FROM accounts;
+INSERT INTO schema_migrations VALUES(6,strftime('%Y-%m-%dT%H:%M:%SZ','now'));
+PRAGMA user_version=6;
