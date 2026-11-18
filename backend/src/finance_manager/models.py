@@ -1,7 +1,7 @@
 """所有金额均为字符串；拒绝浮点、隐式舍入与不明确的日期。"""
 import re
 from datetime import date
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -124,13 +124,46 @@ class RecurringBillDetails(Input):
     _amount = field_validator("amount")(positive_amount)
 
 
+RecurringIntervalUnit = Literal["day", "week", "month", "year"]
+RecurringIntervalCount = Annotated[int, Field(ge=1, le=999)]
+
+
 class RecurringBillIn(RecurringBillDetails, Keyed):
     first_due_date: str
+    interval_unit: RecurringIntervalUnit = "month"
+    interval_count: RecurringIntervalCount = 1
     _date = field_validator("first_due_date")(iso_date)
 
 
 class RecurringBillUpdate(RecurringBillDetails):
     active: bool
+    interval_unit: RecurringIntervalUnit | None = None
+    interval_count: RecurringIntervalCount | None = None
+
+
+class RecurringBillOut(RecurringBillIn):
+    id: str
+    ledger_id: str
+    active: bool
+
+
+class RecurringBillCreated(BaseModel):
+    created: bool
+    item: RecurringBillOut
+
+
+class RecurringOccurrence(RecurringBillOut):
+    frequency_locked: bool
+    due_date: str | None
+    status: Literal["paid", "pending", "paused", "void", "not_started", "not_due"]
+    paid_date: str | None
+    paid_amount: str | None
+    transaction_id: str | None
+
+
+class RecurringMonth(BaseModel):
+    month: str
+    items: list[RecurringOccurrence]
 
 
 class RecurringEntryIn(Input):

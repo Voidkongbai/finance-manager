@@ -184,14 +184,14 @@ def test_legacy_migration_backup_claim_preserves_finance_and_restore(tmp_path):
         assert c.get('/api/ledgers/legacy/balances').json()['net_balance']=='1000.01'
         assert c.get('/api/ledgers/legacy/audit').json()['items'][0]['actor_user_id'] is None
         with pytest.raises(ValueError):security.claim_ledger(str(path),'legacy','owner-user')
-        saved=tmp_path/'v2-backup.sqlite3';db.backup(str(path),str(saved))
+        saved=tmp_path/'current-backup.sqlite3';db.backup(str(path),str(saved))
         post(c,'/api/ledgers',{'name':'备份后'})
         restore(str(path),str(saved))
         assert c.get('/api/ledgers').status_code==401
         sign_in(c,'owner-user',password)
         assert len(c.get('/api/ledgers').json())==1
         assert c.get('/api/ledgers/legacy/balances').json()['net_balance']=='1000.01'
-        with db.reading(str(path)) as connection:assert [r[0] for r in connection.execute('SELECT version FROM schema_migrations ORDER BY version')]==[1,2,3]
+        with db.reading(str(path)) as connection:assert [r[0] for r in connection.execute('SELECT version FROM schema_migrations ORDER BY version')]==[1,2,3,4]
 
 
 def test_migration_failure_is_atomic_and_keeps_backup(tmp_path,monkeypatch):

@@ -1,4 +1,4 @@
--- v3 模式参考。既有库请用管理命令 init 迁移。
+-- v4 模式参考。既有库请用管理命令 init 迁移。
 
 CREATE TABLE ledgers (
  id TEXT PRIMARY KEY, name TEXT NOT NULL, currency TEXT NOT NULL,
@@ -98,3 +98,22 @@ CREATE TABLE recurring_entries (
 );
 INSERT INTO schema_migrations VALUES(3,strftime('%Y-%m-%dT%H:%M:%SZ','now'));
 PRAGMA user_version=3;
+
+ALTER TABLE recurring_bills ADD COLUMN interval_unit TEXT NOT NULL DEFAULT 'month'
+ CHECK(interval_unit IN ('day','week','month','year'));
+ALTER TABLE recurring_bills ADD COLUMN interval_count INTEGER NOT NULL DEFAULT 1
+ CHECK(typeof(interval_count)='integer' AND interval_count BETWEEN 1 AND 999);
+CREATE TABLE recurring_entries_v4 (
+ ledger_id TEXT NOT NULL, bill_id TEXT NOT NULL, due_date TEXT NOT NULL,
+ transaction_id TEXT NOT NULL UNIQUE,
+ PRIMARY KEY(ledger_id,bill_id,due_date),
+ FOREIGN KEY(ledger_id,bill_id) REFERENCES recurring_bills(ledger_id,id),
+ FOREIGN KEY(ledger_id,transaction_id) REFERENCES transactions(ledger_id,id)
+);
+INSERT INTO recurring_entries_v4(ledger_id,bill_id,due_date,transaction_id)
+ SELECT ledger_id,bill_id,due_date,transaction_id FROM recurring_entries;
+DROP TABLE recurring_entries;
+ALTER TABLE recurring_entries_v4 RENAME TO recurring_entries;
+CREATE INDEX recurring_entries_month ON recurring_entries(ledger_id,due_date);
+INSERT INTO schema_migrations VALUES(4,strftime('%Y-%m-%dT%H:%M:%SZ','now'));
+PRAGMA user_version=4;

@@ -1718,6 +1718,7 @@
           "周期账单"
         ],
         "summary": "Recurring Bills",
+        "description": "同一计划在单月内可有多个期次。该月无期次时返回一条 due_date 为空的计划行。",
         "operationId": "recurring_bills_api_ledgers__ledger_id__recurring_bills_get",
         "parameters": [
           {
@@ -1763,7 +1764,9 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/RecurringMonth"
+                }
               }
             }
           },
@@ -1829,7 +1832,9 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/RecurringBillCreated"
+                }
               }
             }
           },
@@ -1852,6 +1857,7 @@
           "周期账单"
         ],
         "summary": "Update Recurring Bill",
+        "description": "省略频率字段或传 null 时沿用当前值。已有入账历史时更改频率返回 409。",
         "operationId": "update_recurring_bill_api_ledgers__ledger_id__recurring_bills__bill_id__put",
         "parameters": [
           {
@@ -1906,7 +1912,9 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/RecurringBillOut"
+                }
               }
             }
           },
@@ -1923,13 +1931,13 @@
         }
       }
     },
-    "/api/ledgers/{ledger_id}/recurring-bills/{bill_id}/entries/{month}": {
+    "/api/ledgers/{ledger_id}/recurring-bills/{bill_id}/entries/{period}": {
       "post": {
         "tags": [
           "周期账单"
         ],
         "summary": "Confirm Recurring Bill",
-        "operationId": "confirm_recurring_bill_api_ledgers__ledger_id__recurring_bills__bill_id__entries__month__post",
+        "operationId": "confirm_recurring_bill_api_ledgers__ledger_id__recurring_bills__bill_id__entries__period__post",
         "parameters": [
           {
             "name": "ledger_id",
@@ -1950,13 +1958,15 @@
             }
           },
           {
-            "name": "month",
+            "name": "period",
             "in": "path",
             "required": true,
             "schema": {
               "type": "string",
-              "title": "Month"
-            }
+              "description": "计划扣款日期 YYYY-MM-DD。按月重复的计划也接受 YYYY-MM。",
+              "title": "Period"
+            },
+            "description": "计划扣款日期 YYYY-MM-DD。按月重复的计划也接受 YYYY-MM。"
           },
           {
             "name": "X-CSRF-Token",
@@ -2420,6 +2430,24 @@
           "first_due_date": {
             "type": "string",
             "title": "First Due Date"
+          },
+          "interval_unit": {
+            "type": "string",
+            "enum": [
+              "day",
+              "week",
+              "month",
+              "year"
+            ],
+            "title": "Interval Unit",
+            "default": "month"
+          },
+          "interval_count": {
+            "type": "integer",
+            "maximum": 999.0,
+            "minimum": 1.0,
+            "title": "Interval Count",
+            "default": 1
           }
         },
         "additionalProperties": false,
@@ -2461,6 +2489,36 @@
           "active": {
             "type": "boolean",
             "title": "Active"
+          },
+          "interval_unit": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "day",
+                  "week",
+                  "month",
+                  "year"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interval Unit"
+          },
+          "interval_count": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 999.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interval Count"
           }
         },
         "additionalProperties": false,
@@ -2492,6 +2550,268 @@
           "amount"
         ],
         "title": "RecurringEntryIn"
+      },
+      "RecurringBillCreated": {
+        "properties": {
+          "created": {
+            "type": "boolean",
+            "title": "Created"
+          },
+          "item": {
+            "$ref": "#/components/schemas/RecurringBillOut"
+          }
+        },
+        "type": "object",
+        "required": [
+          "created",
+          "item"
+        ],
+        "title": "RecurringBillCreated"
+      },
+      "RecurringBillOut": {
+        "properties": {
+          "external_key": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$",
+            "title": "External Key"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "amount": {
+            "type": "string",
+            "title": "Amount"
+          },
+          "account_id": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Account Id"
+          },
+          "category_id": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Category Id"
+          },
+          "first_due_date": {
+            "type": "string",
+            "title": "First Due Date"
+          },
+          "interval_unit": {
+            "type": "string",
+            "enum": [
+              "day",
+              "week",
+              "month",
+              "year"
+            ],
+            "title": "Interval Unit",
+            "default": "month"
+          },
+          "interval_count": {
+            "type": "integer",
+            "maximum": 999.0,
+            "minimum": 1.0,
+            "title": "Interval Count",
+            "default": 1
+          },
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "ledger_id": {
+            "type": "string",
+            "title": "Ledger Id"
+          },
+          "active": {
+            "type": "boolean",
+            "title": "Active"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "external_key",
+          "name",
+          "amount",
+          "account_id",
+          "category_id",
+          "first_due_date",
+          "id",
+          "ledger_id",
+          "active"
+        ],
+        "title": "RecurringBillOut"
+      },
+      "RecurringMonth": {
+        "properties": {
+          "month": {
+            "type": "string",
+            "title": "Month"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RecurringOccurrence"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "month",
+          "items"
+        ],
+        "title": "RecurringMonth"
+      },
+      "RecurringOccurrence": {
+        "properties": {
+          "external_key": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$",
+            "title": "External Key"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "amount": {
+            "type": "string",
+            "title": "Amount"
+          },
+          "account_id": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Account Id"
+          },
+          "category_id": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Category Id"
+          },
+          "first_due_date": {
+            "type": "string",
+            "title": "First Due Date"
+          },
+          "interval_unit": {
+            "type": "string",
+            "enum": [
+              "day",
+              "week",
+              "month",
+              "year"
+            ],
+            "title": "Interval Unit",
+            "default": "month"
+          },
+          "interval_count": {
+            "type": "integer",
+            "maximum": 999.0,
+            "minimum": 1.0,
+            "title": "Interval Count",
+            "default": 1
+          },
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "ledger_id": {
+            "type": "string",
+            "title": "Ledger Id"
+          },
+          "active": {
+            "type": "boolean",
+            "title": "Active"
+          },
+          "frequency_locked": {
+            "type": "boolean",
+            "title": "Frequency Locked"
+          },
+          "due_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due Date"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "paid",
+              "pending",
+              "paused",
+              "void",
+              "not_started",
+              "not_due"
+            ],
+            "title": "Status"
+          },
+          "paid_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paid Date"
+          },
+          "paid_amount": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paid Amount"
+          },
+          "transaction_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Transaction Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "external_key",
+          "name",
+          "amount",
+          "account_id",
+          "category_id",
+          "first_due_date",
+          "id",
+          "ledger_id",
+          "active",
+          "frequency_locked",
+          "due_date",
+          "status",
+          "paid_date",
+          "paid_amount",
+          "transaction_id"
+        ],
+        "title": "RecurringOccurrence"
       }
     }
   }

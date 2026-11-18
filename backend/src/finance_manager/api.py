@@ -9,7 +9,7 @@ from pathlib import Path
 import sqlite3
 from typing import Annotated, Literal
 
-from fastapi import Depends, FastAPI, File, HTTPException, Query, UploadFile, Request, Header
+from fastapi import Depends, FastAPI, File, HTTPException, Path as PathParam, Query, UploadFile, Request, Header
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -21,8 +21,9 @@ from .request_security import RequestSecurityMiddleware
 from . import db, excel, recurring, service
 from .limits import BodyLimitMiddleware
 from .models import (
-    AccountIn, CategoryIconIn, CategoryIn, DomainError, LedgerIn, RecurringBillIn,
-    RecurringBillUpdate, RecurringEntryIn, TransactionIn, VoidIn,
+    AccountIn, CategoryIconIn, CategoryIn, DomainError, LedgerIn, RecurringBillCreated,
+    RecurringBillIn, RecurringBillOut, RecurringBillUpdate, RecurringEntryIn, RecurringMonth,
+    TransactionIn, VoidIn,
 )
 
 
@@ -182,26 +183,35 @@ def create_app(database_path=None, mode=None, public_origin=None):
         with db.transaction(path) as connection:
             return service.update_category_icon(connection, ledger_id, category_id, data.icon)
 
-    @app.get("/api/ledgers/{ledger_id}/recurring-bills", dependencies=auth, tags=["周期账单"])
-    def recurring_bills(ledger_id: str, month: str = Query(pattern=r"^[0-9]{4}-(0[1-9]|1[0-2])$")):
+    @app.get(
+        "/api/ledgers/{ledger_id}/recurring-bills", dependencies=auth, tags=["周期账单"],
+        description="同一计划在单月内可有多个期次。该月无期次时返回一条 due_date 为空的计划行。",
+    )
+    def recurring_bills(ledger_id: str, month: str = Query(pattern=r"^[0-9]{4}-(0[1-9]|1[0-2])$")) -> RecurringMonth:
         with db.reading(path) as connection:
             return recurring.list_month(connection, ledger_id, month)
 
     @app.post("/api/ledgers/{ledger_id}/recurring-bills", dependencies=auth, tags=["周期账单"])
-    def add_recurring_bill(ledger_id: str, data: RecurringBillIn):
+    def add_recurring_bill(ledger_id: str, data: RecurringBillIn) -> RecurringBillCreated:
         with db.transaction(path) as connection:
             item, created = recurring.create(connection, ledger_id, data)
             return {"created": created, "item": item}
 
-    @app.put("/api/ledgers/{ledger_id}/recurring-bills/{bill_id}", dependencies=auth, tags=["周期账单"])
-    def update_recurring_bill(ledger_id: str, bill_id: str, data: RecurringBillUpdate):
+    @app.put(
+        "/api/ledgers/{ledger_id}/recurring-bills/{bill_id}", dependencies=auth, tags=["周期账单"],
+        description="省略频率字段或传 null 时沿用当前值。已有入账历史时更改频率返回 409。",
+    )
+    def update_recurring_bill(ledger_id: str, bill_id: str, data: RecurringBillUpdate) -> RecurringBillOut:
         with db.transaction(path) as connection:
             return recurring.update(connection, ledger_id, bill_id, data)
 
-    @app.post("/api/ledgers/{ledger_id}/recurring-bills/{bill_id}/entries/{month}", dependencies=auth, tags=["周期账单"])
-    def confirm_recurring_bill(ledger_id: str, bill_id: str, month: str, data: RecurringEntryIn):
+    @app.post("/api/ledgers/{ledger_id}/recurring-bills/{bill_id}/entries/{period}", dependencies=auth, tags=["周期账单"])
+    def confirm_recurring_bill(
+        ledger_id: str, bill_id: str, data: RecurringEntryIn,
+        period: Annotated[str, PathParam(description="计划扣款日期 YYYY-MM-DD。按月重复的计划也接受 YYYY-MM。")],
+    ):
         with db.transaction(path) as connection:
-            item, created = recurring.confirm(connection, ledger_id, bill_id, month, data)
+            item, created = recurring.confirm(connection, ledger_id, bill_id, period, data)
             return {"created": created, "item": item}
 
     def range_valid(start_date, end_date):

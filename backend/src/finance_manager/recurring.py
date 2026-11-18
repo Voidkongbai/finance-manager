@@ -1,10 +1,10 @@
-"""月度账单规则与经用户确认的实际流水。"""
+"""周期账单规则、单月排期与经用户确认的实际流水。"""
 from calendar import monthrange
 from datetime import date
 import re
 
 from . import service
-from .models import DomainError, TransactionIn, display, money
+from .models import DomainError, TransactionIn, display, iso_date, money
 
 
 def month_date(value: str) -> date:
@@ -16,11 +16,23 @@ def month_date(value: str) -> date:
         raise DomainError("月份须为有效日期") from exc
 
 
-def due_date(first: str, month: date) -> str | None:
-    if month.isoformat()[:7] < first[:7]:
-        return None
-    day = min(int(first[-2:]), monthrange(month.year, month.month)[1])
-    return month.replace(day=day).isoformat()
+def due_dates(bill, month: date) -> list[str]:
+    first = date.fromisoformat(bill["first_due_date"])
+    last_day = monthrange(month.year, month.month)[1]
+    end = month.replace(day=last_day)
+    if end < first:
+        return []
+    unit, count = bill["interval_unit"], bill["interval_count"]
+    if unit in ("day", "week"):
+        step = count * (7 if unit == "week" else 1)
+        anchor = first.toordinal()
+        offset = max(0, month.toordinal() - anchor)
+        start = anchor + ((offset + step - 1) // step) * step
+        return [date.fromordinal(day).isoformat() for day in range(start, end.toordinal() + 1, step)]
+    month_offset = (month.year - first.year) * 12 + month.month - first.month
+    if month_offset % (count * (12 if unit == "year" else 1)):
+        return []
+    return [month.replace(day=min(first.day, last_day)).isoformat()]
 
 
 def output(row):
@@ -51,8 +63,9 @@ def create(connection, ledger_id, data):
     check_references(connection, ledger_id, data.account_id, data.category_id)
     bill = {"id": service.identifier(), "ledger_id": ledger_id, "active": 1, **fields}
     connection.execute(
-        "INSERT INTO recurring_bills (id,ledger_id,external_key,name,first_due_date,amount_cents,account_id,category_id) "
-        "VALUES (:id,:ledger_id,:external_key,:name,:first_due_date,:amount_cents,:account_id,:category_id)",
+        "INSERT INTO recurring_bills (id,ledger_id,external_key,name,first_due_date,amount_cents,account_id,"
+        "category_id,interval_unit,interval_count) VALUES (:id,:ledger_id,:external_key,:name,:first_due_date,"
+        ":amount_cents,:account_id,:category_id,:interval_unit,:interval_count)",
         bill,
     )
     service.audit(connection, ledger_id, bill["id"], "recurring.create", output(bill))
@@ -62,60 +75,94 @@ def create(connection, ledger_id, data):
 def update(connection, ledger_id, bill_id, data):
     bill = service.scoped(connection, "recurring_bills", ledger_id, bill_id)
     check_references(connection, ledger_id, data.account_id, data.category_id)
-    changes = data.model_dump(exclude={"amount"})
+    changes = data.model_dump(exclude={"amount"}, exclude_none=True)
     changes["amount_cents"] = money(data.amount)
+    interval_changed = any(
+        key in changes and changes[key] != bill[key] for key in ("interval_unit", "interval_count")
+    )
+    if interval_changed and connection.execute(
+        "SELECT 1 FROM recurring_entries WHERE ledger_id=? AND bill_id=? LIMIT 1",
+        (ledger_id, bill_id),
+    ).fetchone():
+        raise DomainError("此计划已有入账历史，频率只能沿用原设置。请另建周期账单。", 409)
+    updated = {**bill, **changes}
     if any(bill[key] != value for key, value in changes.items()):
         connection.execute(
             "UPDATE recurring_bills SET name=:name,amount_cents=:amount_cents,account_id=:account_id,"
-            "category_id=:category_id,active=:active WHERE ledger_id=:ledger_id AND id=:id",
-            {**changes, "ledger_id": ledger_id, "id": bill_id},
+            "category_id=:category_id,active=:active,interval_unit=:interval_unit,interval_count=:interval_count "
+            "WHERE ledger_id=:ledger_id AND id=:id",
+            updated,
         )
-        service.audit(connection, ledger_id, bill_id, "recurring.update", data.model_dump())
-    return output({**bill, **changes})
+        service.audit(connection, ledger_id, bill_id, "recurring.update", data.model_dump(exclude_none=True))
+    return output(updated)
 
 
 def list_month(connection, ledger_id, month_key):
     month = month_date(month_key)
-    rows = connection.execute(
-        """SELECT b.*, e.due_date AS booked_due_date, t.id AS transaction_id,
-                  t.status AS transaction_status, t.date AS paid_date, t.amount_cents AS paid_cents
-           FROM recurring_bills AS b
-           LEFT JOIN recurring_entries AS e
-             ON e.ledger_id=b.ledger_id AND e.bill_id=b.id AND e.month=?
-           LEFT JOIN transactions AS t ON t.ledger_id=b.ledger_id AND t.id=e.transaction_id
-           WHERE b.ledger_id=? ORDER BY b.first_due_date,b.name,b.id""",
-        (month_key, ledger_id),
+    end = month.replace(day=monthrange(month.year, month.month)[1])
+    entries = connection.execute(
+        """SELECT e.bill_id,e.due_date,t.id AS transaction_id,t.status,t.date,t.amount_cents
+           FROM recurring_entries AS e
+           JOIN transactions AS t ON t.ledger_id=e.ledger_id AND t.id=e.transaction_id
+           WHERE e.ledger_id=? AND e.due_date BETWEEN ? AND ?""",
+        (ledger_id, month.isoformat(), end.isoformat()),
     )
-    bills = []
+    booked = {}
+    for entry in entries:
+        booked.setdefault(entry["bill_id"], {})[entry["due_date"]] = entry
+    rows = connection.execute(
+        """SELECT b.*, EXISTS(SELECT 1 FROM recurring_entries AS e
+                  WHERE e.ledger_id=b.ledger_id AND e.bill_id=b.id) AS frequency_locked
+           FROM recurring_bills AS b WHERE b.ledger_id=? ORDER BY b.first_due_date,b.name,b.id""",
+        (ledger_id,),
+    )
+    items = []
     for row in rows:
         bill = output(row)
-        due = bill.pop("booked_due_date") or due_date(row["first_due_date"], month)
-        transaction_status = bill.pop("transaction_status")
-        paid_cents = bill.pop("paid_cents")
-        status = (
-            "paid" if transaction_status == "active"
-            else "not_started" if due is None
-            else "paused" if not bill["active"]
-            else "void" if transaction_status == "void"
-            else "pending"
-        )
-        bill.update(due_date=due, status=status, paid_amount=display(paid_cents) if paid_cents is not None else None)
-        bills.append(bill)
-    return {"month": month_key, "items": sorted(bills, key=lambda bill: bill["due_date"] or "9999-99-99")}
+        bill["frequency_locked"] = bool(bill["frequency_locked"])
+        bill_entries = booked.get(bill["id"], {})
+        dates = sorted(set(due_dates(bill, month)).union(bill_entries))
+        if not dates:
+            status = "not_started" if month_key < bill["first_due_date"][:7] else "not_due"
+            items.append({**bill, "due_date": None, "status": status, "paid_date": None,
+                          "paid_amount": None, "transaction_id": None})
+        for due in dates:
+            entry = bill_entries.get(due)
+            if entry:
+                status = "paid" if entry["status"] == "active" else "void"
+            else:
+                status = "pending" if bill["active"] else "paused"
+            items.append({**bill, "due_date": due, "status": status,
+                          "paid_date": entry["date"] if entry else None,
+                          "paid_amount": display(entry["amount_cents"]) if entry else None,
+                          "transaction_id": entry["transaction_id"] if entry else None})
+    return {"month": month_key, "items": sorted(items, key=lambda item: item["due_date"] or "9999-99-99")}
 
 
-def confirm(connection, ledger_id, bill_id, month_key, data):
-    month = month_date(month_key)
+def confirm(connection, ledger_id, bill_id, period, data):
     bill = service.scoped(connection, "recurring_bills", ledger_id, bill_id)
-    scheduled = due_date(bill["first_due_date"], month)
-    if scheduled is None:
-        raise DomainError("该期早于首期扣款月份")
+    if len(period) == 7:
+        month = month_date(period)
+        if bill["interval_unit"] != "month":
+            raise DomainError("此账单须使用计划扣款日期 YYYY-MM-DD 确认")
+        dates = due_dates(bill, month)
+        if not dates:
+            raise DomainError("该月没有计划扣款")
+        scheduled = dates[0]
+    else:
+        try:
+            scheduled = iso_date(period)
+        except ValueError as exc:
+            raise DomainError("请使用有效的计划扣款日期 YYYY-MM-DD") from exc
+    month_key = scheduled[:7]
     previous = connection.execute(
         """SELECT t.* FROM recurring_entries AS e
            JOIN transactions AS t ON t.ledger_id=e.ledger_id AND t.id=e.transaction_id
-           WHERE e.ledger_id=? AND e.bill_id=? AND e.month=?""",
-        (ledger_id, bill_id, month_key),
+           WHERE e.ledger_id=? AND e.bill_id=? AND e.due_date=?""",
+        (ledger_id, bill_id, scheduled),
     ).fetchone()
+    if not previous and scheduled not in due_dates(bill, month_date(month_key)):
+        raise DomainError("该日期没有计划扣款")
     if previous and previous["status"] == "active":
         if previous["date"] != data.paid_date or previous["amount_cents"] != money(data.amount):
             raise DomainError("该期已入账，修改前请先作废原流水", 409)
@@ -131,13 +178,13 @@ def confirm(connection, ledger_id, bill_id, month_key, data):
         amount=data.amount,
         source_account_id=bill["account_id"],
         category_id=bill["category_id"],
-        memo=f"{bill['name']}（{month_key} 周期账单）",
+        memo=f"{bill['name']}（{scheduled} 周期账单）",
     ))
     connection.execute(
-        """INSERT INTO recurring_entries (ledger_id,bill_id,month,due_date,transaction_id)
-           VALUES (?,?,?,?,?) ON CONFLICT(bill_id,month)
+        """INSERT INTO recurring_entries (ledger_id,bill_id,due_date,transaction_id)
+           VALUES (?,?,?,?) ON CONFLICT(ledger_id,bill_id,due_date)
            DO UPDATE SET transaction_id=excluded.transaction_id""",
-        (ledger_id, bill_id, month_key, scheduled, transaction["id"]),
+        (ledger_id, bill_id, scheduled, transaction["id"]),
     )
     service.audit(connection, ledger_id, bill_id, "recurring.confirm", {
         "month": month_key, "due_date": scheduled, "transaction_id": transaction["id"],

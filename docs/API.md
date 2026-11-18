@@ -43,7 +43,7 @@
 ## 周期账单与分类图标
 
 - `PATCH /api/ledgers/{ledger_id}/categories/{category_id}/icon` 使用 `{icon}` 更新已有分类的图标。创建分类也可指定图标。
-- `GET /api/ledgers/{ledger_id}/recurring-bills?month=YYYY-MM` 查看各计划在该期的状态。
-- `POST /api/ledgers/{ledger_id}/recurring-bills` 建立月度账单。字段为 `external_key`、`name`、`first_due_date`、`amount`、`account_id`、`category_id`。
-- `PUT /api/ledgers/{ledger_id}/recurring-bills/{bill_id}` 使用 `name`、`amount`、`account_id`、`category_id`、`active` 更新计划或暂停状态。
-- `POST /api/ledgers/{ledger_id}/recurring-bills/{bill_id}/entries/{month}` 使用 `paid_date` 和金额字符串 `amount` 确认当期支出。同一期用相同实扣日期及金额重试时返回已有流水。
+- `GET /api/ledgers/{ledger_id}/recurring-bills?month=YYYY-MM` 查询计划和所选月的期次。同一计划可以返回多个 `items`，用 `id` 与 `due_date` 区分。首期之前或本月无计划扣款时返回一行，`due_date` 为 null，状态分别为 `not_started` 或 `not_due`。有入账记录的期次包含 `paid_date`、`paid_amount` 和 `transaction_id`。
+- `POST /api/ledgers/{ledger_id}/recurring-bills` 接受 `external_key`、`name`、`first_due_date`、`amount`、`account_id`、`category_id`，以及可选的 `interval_unit`（`day`、`week`、`month`、`year`）和 `interval_count`（1–999 的整数）。默认每月一次。所有日期都以 `first_due_date` 为锚点。短月或非闰年的 2 月取当月最后一天，之后继续按原日期计算。
+- `PUT /api/ledgers/{ledger_id}/recurring-bills/{bill_id}` 使用 `name`、`amount`、`account_id`、`category_id`、`active` 更新计划或暂停状态。省略频率字段或传 null 时沿用当前值。已有入账历史时 `frequency_locked` 为 true，即使流水已全部作废，更改频率仍返回 409。
+- `POST /api/ledgers/{ledger_id}/recurring-bills/{bill_id}/entries/{period}` 使用计划扣款日期 `YYYY-MM-DD` 标识期次，请求体传实扣日期 `paid_date` 和金额字符串 `amount`。按月重复的计划也接受 `YYYY-MM`，对应当月唯一计划扣款日，没有期次则返回 422。相同实扣日期和金额的重试返回已有流水，作废后可再次确认。同一期最多一笔有效流水，财务统计按实扣日期归月。

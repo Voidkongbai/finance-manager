@@ -1816,7 +1816,7 @@ meter[data-color='expense']::-moz-meter-bar {
 }
 .recurring-line {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) minmax(0, auto);
+  grid-template-columns: auto minmax(0, 1fr);
   gap: 12px;
   align-items: start;
   overflow-wrap: anywhere;
@@ -1825,12 +1825,34 @@ meter[data-color='expense']::-moz-meter-bar {
 .recurring-line p {
   margin: 0;
 }
+.recurring-entries {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+}
+.recurring-entry {
+  border-top: 1px solid var(--line);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 0;
+  overflow-wrap: anywhere;
+}
 .recurring-amount {
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
 .recurring-amount > strong {
   display: block;
+}
+.recurring-amount button {
+  margin-top: 4px;
+}
+.recurring-frequency {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
 }
 .recurring-actions {
   display: flex;
@@ -1843,7 +1865,8 @@ meter[data-color='expense']::-moz-meter-bar {
   .recurring-line {
     gap: 8px;
   }
-  .recurring-actions button {
+  .recurring-actions button,
+  .recurring-entry button {
     min-height: 42px;
   }
 }

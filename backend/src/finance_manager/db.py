@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 audit_actor = ContextVar("audit_actor", default=None)
 SCHEMA_V1 = """
 CREATE TABLE ledgers (
@@ -112,7 +112,27 @@ CREATE TABLE recurring_entries (
 INSERT INTO schema_migrations VALUES(3,strftime('%Y-%m-%dT%H:%M:%SZ','now'));
 PRAGMA user_version=3;
 """
-SCHEMA = SCHEMA_V1 + MIGRATION_2 + MIGRATION_3
+MIGRATION_4 = """
+ALTER TABLE recurring_bills ADD COLUMN interval_unit TEXT NOT NULL DEFAULT 'month'
+ CHECK(interval_unit IN ('day','week','month','year'));
+ALTER TABLE recurring_bills ADD COLUMN interval_count INTEGER NOT NULL DEFAULT 1
+ CHECK(typeof(interval_count)='integer' AND interval_count BETWEEN 1 AND 999);
+CREATE TABLE recurring_entries_v4 (
+ ledger_id TEXT NOT NULL, bill_id TEXT NOT NULL, due_date TEXT NOT NULL,
+ transaction_id TEXT NOT NULL UNIQUE,
+ PRIMARY KEY(ledger_id,bill_id,due_date),
+ FOREIGN KEY(ledger_id,bill_id) REFERENCES recurring_bills(ledger_id,id),
+ FOREIGN KEY(ledger_id,transaction_id) REFERENCES transactions(ledger_id,id)
+);
+INSERT INTO recurring_entries_v4(ledger_id,bill_id,due_date,transaction_id)
+ SELECT ledger_id,bill_id,due_date,transaction_id FROM recurring_entries;
+DROP TABLE recurring_entries;
+ALTER TABLE recurring_entries_v4 RENAME TO recurring_entries;
+CREATE INDEX recurring_entries_month ON recurring_entries(ledger_id,due_date);
+INSERT INTO schema_migrations VALUES(4,strftime('%Y-%m-%dT%H:%M:%SZ','now'));
+PRAGMA user_version=4;
+"""
+SCHEMA = SCHEMA_V1 + MIGRATION_2 + MIGRATION_3 + MIGRATION_4
 
 
 def now() -> str:
@@ -155,22 +175,26 @@ def initialize(path: str):
     connection = connect(path)
     target.chmod(0o600)
     try:
-        version = connection.execute("PRAGMA user_version").fetchone()[0]
-        if version > SCHEMA_VERSION:
-            raise RuntimeError("数据库模式比程序新，拒绝降级打开")
-        if version < SCHEMA_VERSION:
-            if target.stat().st_size:
-                stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-                backup(path, str(target.parent / f"pre-migrate-{stamp}-{uuid4().hex[:8]}.sqlite3"))
-            # executescript 自带隐式提交；显式 BEGIN 保证 DDL 与版本号一起提交。
-            try:
-                migrations = (SCHEMA_V1, MIGRATION_2, MIGRATION_3)
-                migration = "".join(migrations[version:])
-                connection.executescript("BEGIN IMMEDIATE;\n" + migration + "\nCOMMIT;")
-            except Exception:
-                if connection.in_transaction:
-                    connection.rollback()
-                raise
+        with connection:
+            # 在备份前锁定写入，保证并发启动只迁移一次，备份覆盖迁移前的全部提交。
+            connection.execute("BEGIN IMMEDIATE")
+            version = connection.execute("PRAGMA user_version").fetchone()[0]
+            if version > SCHEMA_VERSION:
+                raise RuntimeError("数据库模式比程序新，拒绝降级打开")
+            if version < SCHEMA_VERSION:
+                if target.stat().st_size:
+                    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+                    backup(path, str(target.parent / f"pre-migrate-{stamp}-{uuid4().hex[:8]}.sqlite3"))
+                migrations = (SCHEMA_V1, MIGRATION_2, MIGRATION_3, MIGRATION_4)
+                statement = ""
+                # 逐条执行，以免 executescript 隐式提交并提前释放写锁。
+                for line in "".join(migrations[version:]).splitlines(keepends=True):
+                    statement += line
+                    if sqlite3.complete_statement(statement):
+                        connection.execute(statement)
+                        statement = ""
+                if statement.strip():
+                    raise RuntimeError("数据库迁移包含未完成的 SQL 语句")
         connection.execute("PRAGMA journal_mode=WAL")
     finally:
         connection.close()

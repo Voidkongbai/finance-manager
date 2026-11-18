@@ -113,11 +113,15 @@ export interface RecurringBillSettings {
   account_id: string
   category_id: string
 }
+export type RecurringIntervalUnit = 'day' | 'week' | 'month' | 'year'
 export interface RecurringBill extends RecurringBillSettings {
   id: string
   first_due_date: string
+  interval_unit: RecurringIntervalUnit
+  interval_count: number
+  frequency_locked: boolean
   active: boolean
-  status: 'paid' | 'pending' | 'paused' | 'void' | 'not_started'
+  status: 'paid' | 'pending' | 'paused' | 'void' | 'not_started' | 'not_due'
   due_date: string | null
   paid_date: string | null
   paid_amount: Money | null

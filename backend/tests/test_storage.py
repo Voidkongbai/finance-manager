@@ -29,7 +29,7 @@ def test_backup_restore_preserves_audit_and_money(client, book, tmp_path):
         assert c.execute('PRAGMA foreign_keys').fetchone()[0] == 1
         assert c.execute('PRAGMA journal_mode').fetchone()[0] == 'wal'
         assert c.execute('PRAGMA busy_timeout').fetchone()[0] == 10000
-        assert c.execute('PRAGMA user_version').fetchone()[0] == 3
+        assert c.execute('PRAGMA user_version').fetchone()[0] == 4
         assert c.execute('PRAGMA foreign_key_check').fetchall() == []
 
 
