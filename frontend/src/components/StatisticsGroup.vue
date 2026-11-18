@@ -10,7 +10,7 @@ const trendSeries = [
   { label: '收入', metric: 'income', color: 'income' },
   { label: '净支出', metric: 'net_expense', color: 'expense' },
 ] as const
-const months = computed(() => props.stats.months.slice(-12))
+const months = computed(() => props.stats.months.slice(-12).reverse())
 const monthMax = computed(() =>
   months.value.reduce((maximum, row) => {
     const values = [cents(row.income), cents(row.net_expense)]
