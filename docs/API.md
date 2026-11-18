@@ -1,6 +1,6 @@
 # API协议 · 0.2账号认证
 
-原Bearer/API_TOKEN接口已停用。所有 `/api/ledgers` 路由必须登录，默认每个用户只访问自己的账本，财务响应no-store；他人或未认领账本404。OpenAPI在 `/openapi.json`，文档 `/docs`。
+旧版共享 API_TOKEN 已停用。程序可使用独立的 [支出只读 API v1](READ_API_V1.md) 和限定账本的令牌。所有 `/api/ledgers` 路由必须登录，默认每个用户只访问自己的账本，财务响应no-store；他人或未认领账本404。OpenAPI在 `/openapi.json`，文档 `/docs`。
 
 ## 登录会话
 

@@ -1,6 +1,8 @@
 """严格Host/来源边界，财务与认证响应禁止缓存；从不信任转发来源头。"""
 from starlette.responses import JSONResponse
 
+from . import read_access
+
 
 class RequestSecurityMiddleware:
     def __init__(self, app, config):
@@ -29,6 +31,11 @@ class RequestSecurityMiddleware:
             return await JSONResponse({'detail':'不允许的站点Host'}, status_code=403)(scope, receive, protected)
         if api and ((origin is not None and origin != self.config.origin) or fetch_site == 'cross-site'):
             return await JSONResponse({'detail':'拒绝跨源请求'}, status_code=403)(scope, receive, protected)
+        if api and not scope['path'].startswith(read_access.API_PREFIX + '/') and any(
+            read_access.is_read_authorization(value.decode('latin1'))
+            for name, value in headers if name == b'authorization'
+        ):
+            return await JSONResponse({'detail': '只读令牌仅适用于 v1 查询'}, status_code=401)(scope, receive, protected)
         if scope['path'].startswith('/static/') and scope['path'].lower().endswith('.html'):
             return await JSONResponse({'detail':'页面请从根入口访问'},status_code=403)(scope,receive,protected)
         return await self.app(scope, receive, protected)

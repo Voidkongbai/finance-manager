@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 audit_actor = ContextVar("audit_actor", default=None)
 SCHEMA_V1 = """
 CREATE TABLE ledgers (
@@ -132,7 +132,24 @@ CREATE INDEX recurring_entries_month ON recurring_entries(ledger_id,due_date);
 INSERT INTO schema_migrations VALUES(4,strftime('%Y-%m-%dT%H:%M:%SZ','now'));
 PRAGMA user_version=4;
 """
-SCHEMA = SCHEMA_V1 + MIGRATION_2 + MIGRATION_3 + MIGRATION_4
+MIGRATION_5 = """
+CREATE TABLE read_tokens (
+ id TEXT PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE,
+ user_id TEXT NOT NULL REFERENCES users(id),
+ credential_version INTEGER NOT NULL, expires_at INTEGER NOT NULL,
+ revoked_at INTEGER
+);
+CREATE INDEX read_token_user ON read_tokens(user_id);
+CREATE TABLE read_token_ledgers (
+ token_id TEXT NOT NULL REFERENCES read_tokens(id) ON DELETE CASCADE,
+ ledger_id TEXT NOT NULL REFERENCES ledgers(id) ON DELETE CASCADE,
+ PRIMARY KEY(token_id,ledger_id)
+);
+INSERT INTO schema_migrations VALUES(5,strftime('%Y-%m-%dT%H:%M:%SZ','now'));
+PRAGMA user_version=5;
+"""
+MIGRATIONS = (SCHEMA_V1, MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5)
+SCHEMA = "".join(MIGRATIONS)
 
 
 def now() -> str:
@@ -185,10 +202,9 @@ def initialize(path: str):
                 if target.stat().st_size:
                     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
                     backup(path, str(target.parent / f"pre-migrate-{stamp}-{uuid4().hex[:8]}.sqlite3"))
-                migrations = (SCHEMA_V1, MIGRATION_2, MIGRATION_3, MIGRATION_4)
                 statement = ""
                 # 逐条执行，以免 executescript 隐式提交并提前释放写锁。
-                for line in "".join(migrations[version:]).splitlines(keepends=True):
+                for line in "".join(MIGRATIONS[version:]).splitlines(keepends=True):
                     statement += line
                     if sqlite3.complete_statement(statement):
                         connection.execute(statement)

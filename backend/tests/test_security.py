@@ -191,13 +191,15 @@ def test_legacy_migration_backup_claim_preserves_finance_and_restore(tmp_path):
         sign_in(c,'owner-user',password)
         assert len(c.get('/api/ledgers').json())==1
         assert c.get('/api/ledgers/legacy/balances').json()['net_balance']=='1000.01'
-        with db.reading(str(path)) as connection:assert [r[0] for r in connection.execute('SELECT version FROM schema_migrations ORDER BY version')]==[1,2,3,4]
+        with db.reading(str(path)) as connection:assert [r[0] for r in connection.execute('SELECT version FROM schema_migrations ORDER BY version')]==list(range(1, db.SCHEMA_VERSION + 1))
 
 
 def test_migration_failure_is_atomic_and_keeps_backup(tmp_path,monkeypatch):
     path=tmp_path/'failure.db'
     with sqlite3.connect(path) as c:c.executescript(db.SCHEMA_V1)
-    monkeypatch.setattr(db,'MIGRATION_2',db.MIGRATION_2+'\nTHIS IS INVALID SQL;')
+    migrations = list(db.MIGRATIONS)
+    migrations[1] += '\nTHIS IS INVALID SQL;'
+    monkeypatch.setattr(db, 'MIGRATIONS', tuple(migrations))
     with pytest.raises(sqlite3.Error):db.initialize(str(path))
     with sqlite3.connect(path) as c:
         assert c.execute('PRAGMA user_version').fetchone()[0]==1

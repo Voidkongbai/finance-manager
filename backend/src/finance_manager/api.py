@@ -18,7 +18,7 @@ from starlette.concurrency import run_in_threadpool
 from . import security
 from .request_security import RequestSecurityMiddleware
 
-from . import db, excel, recurring, service
+from . import db, excel, read_api, recurring, service
 from .limits import BodyLimitMiddleware
 from .models import (
     AccountIn, CategoryIconIn, CategoryIn, DomainError, LedgerIn, RecurringBillCreated,
@@ -300,6 +300,7 @@ def create_app(database_path=None, mode=None, public_origin=None):
         finally:
             file.file.close()
 
+    app.include_router(read_api.router(path))
     return app
 
 

@@ -1,4 +1,4 @@
--- v4 模式参考。既有库请用管理命令 init 迁移。
+-- v5 模式参考。既有库请用管理命令 init 迁移。
 
 CREATE TABLE ledgers (
  id TEXT PRIMARY KEY, name TEXT NOT NULL, currency TEXT NOT NULL,
@@ -117,3 +117,18 @@ ALTER TABLE recurring_entries_v4 RENAME TO recurring_entries;
 CREATE INDEX recurring_entries_month ON recurring_entries(ledger_id,due_date);
 INSERT INTO schema_migrations VALUES(4,strftime('%Y-%m-%dT%H:%M:%SZ','now'));
 PRAGMA user_version=4;
+
+CREATE TABLE read_tokens (
+ id TEXT PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE,
+ user_id TEXT NOT NULL REFERENCES users(id),
+ credential_version INTEGER NOT NULL, expires_at INTEGER NOT NULL,
+ revoked_at INTEGER
+);
+CREATE INDEX read_token_user ON read_tokens(user_id);
+CREATE TABLE read_token_ledgers (
+ token_id TEXT NOT NULL REFERENCES read_tokens(id) ON DELETE CASCADE,
+ ledger_id TEXT NOT NULL REFERENCES ledgers(id) ON DELETE CASCADE,
+ PRIMARY KEY(token_id,ledger_id)
+);
+INSERT INTO schema_migrations VALUES(5,strftime('%Y-%m-%dT%H:%M:%SZ','now'));
+PRAGMA user_version=5;

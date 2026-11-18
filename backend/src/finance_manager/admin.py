@@ -1,5 +1,6 @@
 """离线维护命令。恢复必须先停止所有应用连接。"""
 import argparse
+import json
 import getpass
 import sys
 import os
@@ -9,7 +10,7 @@ import sqlite3
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from . import db, security
+from . import db, read_access, security
 
 
 def validate(path):
@@ -23,7 +24,7 @@ def validate(path):
             raise ValueError("外键校验失败")
         if c.execute("PRAGMA user_version").fetchone()[0] != db.SCHEMA_VERSION:
             raise ValueError("备份模式版本与当前程序不一致，请使用配套版本")
-        for table in ("ledgers", "accounts", "categories", "transactions", "audit_events", "users", "auth_sessions", "login_challenges", "login_attempts", "security_events", "schema_migrations", "recurring_bills", "recurring_entries"):
+        for table in ("ledgers", "accounts", "categories", "transactions", "audit_events", "users", "auth_sessions", "login_challenges", "login_attempts", "security_events", "schema_migrations", "recurring_bills", "recurring_entries", "read_tokens", "read_token_ledgers"):
             c.execute(f"SELECT 1 FROM {table} LIMIT 1")
 
 
@@ -44,6 +45,8 @@ def restore(path, source):
         validate(staged)
         # 恢复不复活备份时仍有效、后来可能已经撤销的会话。
         with closing(sqlite3.connect(staged)) as c:
+            c.execute('PRAGMA foreign_keys=ON')
+            c.execute('DELETE FROM read_tokens')
             c.execute('DELETE FROM auth_sessions')
             c.execute('DELETE FROM login_challenges')
             c.execute("INSERT INTO security_events(user_id,action,created_at) VALUES(NULL,'restore.revoke_all',?)", (db.now(),))
@@ -77,6 +80,15 @@ def main():
     command = commands.add_parser('claim-ledger', help='将未认领旧账本明确分配给已有有效用户')
     command.add_argument('ledger_id')
     command.add_argument('username')
+    command = commands.add_parser('read-token-issue', help='签发指定账本的 v1 只读令牌')
+    command.add_argument('username')
+    command.add_argument('--ledger-id', action='append', required=True)
+    command.add_argument('--hours', type=int, default=24)
+    command.add_argument('--output', required=True, help='新建仅当前系统用户可读写的令牌文件')
+    command = commands.add_parser('read-token-list', help='列出只读令牌元数据')
+    command.add_argument('username')
+    command = commands.add_parser('read-token-revoke', help='按 ID 吊销只读令牌')
+    command.add_argument('token_id')
     args = parser.parse_args()
     try:
         if args.action == "init":
@@ -84,6 +96,14 @@ def main():
             print(f"数据库初始化成功，模式版本 {db.SCHEMA_VERSION}")
         elif args.action == "backup":
             print("备份已验证：" + db.backup(args.database, args.destination))
+        elif args.action == 'read-token-issue':
+            result = read_access.issue(args.database, args.username, args.ledger_id, args.hours, args.output)
+            print(json.dumps(result, ensure_ascii=False))
+        elif args.action == 'read-token-list':
+            print(json.dumps(read_access.list_tokens(args.database, args.username), ensure_ascii=False))
+        elif args.action == 'read-token-revoke':
+            read_access.revoke(args.database, args.token_id)
+            print('只读令牌已吊销')
         elif args.action == 'user-list':
             with db.reading(args.database) as c:
                 for row in c.execute('SELECT username,active FROM users ORDER BY username'):

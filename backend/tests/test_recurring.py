@@ -79,7 +79,7 @@ def test_v2_migration_preserves_category_and_creates_backup(tmp_path):
     with db.reading(str(path)) as connection:
         assert tuple(connection.execute('SELECT id,icon FROM categories').fetchone()) == ('food', 'tag')
         assert list(connection.execute('SELECT * FROM recurring_bills')) == []
-        assert connection.execute('PRAGMA user_version').fetchone()[0] == 4
+        assert connection.execute('PRAGMA user_version').fetchone()[0] == db.SCHEMA_VERSION
     backup, = tmp_path.glob('pre-migrate-*.sqlite3')
     with closing(sqlite3.connect(backup)) as connection:
         assert connection.execute('PRAGMA user_version').fetchone()[0] == 2
@@ -217,7 +217,7 @@ def test_v3_migration_preserves_paid_and_void_entries_audit_and_wal(tmp_path):
             list(pool.map(db.initialize, [path, path]))
 
     backup, = tmp_path.glob('pre-migrate-*.sqlite3')
-    for database, version in ((backup, 3), (path, 4)):
+    for database, version in ((backup, 3), (path, db.SCHEMA_VERSION)):
         with db.reading(str(database)) as connection:
             assert connection.execute('PRAGMA user_version').fetchone()[0] == version
             assert connection.execute('PRAGMA integrity_check').fetchone()[0] == 'ok'
