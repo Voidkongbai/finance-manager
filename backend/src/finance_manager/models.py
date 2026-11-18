@@ -74,8 +74,16 @@ class AccountIn(Keyed):
         return display(money(value, signed=True, zero=True))
 
 
-CategoryIcon = Literal["tag", "food", "shopping", "transport", "home", "health", "learning",
-                       "entertainment", "technology", "utilities", "gift", "salary", "investment", "travel"]
+CategoryIcon = Literal[
+    "tag",
+    "food", "takeout", "coffee", "snacks", "fruit", "groceries", "drinks", "bakery",
+    "transport", "bus", "car", "fuel", "parking", "taxi", "travel",
+    "home", "rent", "utilities", "household", "furniture", "repairs", "cleaning", "phone",
+    "shopping", "clothing", "technology",
+    "health", "fitness", "beauty", "pet", "gift", "charity",
+    "learning", "entertainment", "subscription", "gaming", "music", "tickets",
+    "salary", "bonus", "reimbursement", "freelance", "investment", "interest", "insurance",
+]
 
 
 class CategoryIconIn(Input):

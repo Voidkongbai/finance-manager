@@ -66,6 +66,31 @@ def test_book_isolation_and_category_type(client, book):
             c.execute('UPDATE transactions SET source_account_id=? WHERE id=?', (other_account, original['id']))
 
 
+def test_category_icons_round_trip_and_statistics(client, book):
+    root = book['root']
+    coffee = post(client, root + '/categories', {
+        'external_key': 'coffee', 'name': '咖啡', 'kind': 'expense', 'icon': 'coffee',
+    })['item']
+    assert coffee['icon'] == 'coffee'
+    saved = {item['id']: item['icon'] for item in client.get(root + '/categories').json()}
+    assert saved[coffee['id']] == 'coffee'
+    assert tx(client, book, category_id=coffee['id']).status_code == 200
+    assert client.get(root + '/transactions').json()['items'][0]['category_id'] == coffee['id']
+    assert client.get(root + '/statistics').json()['categories'][0]['icon'] == 'coffee'
+
+    salary_url = root + f"/categories/{book['income']}/icon"
+    legacy = client.patch(salary_url, json={'icon': 'salary'})
+    assert legacy.status_code == 200 and legacy.json()['icon'] == 'salary'
+    bonus = client.patch(salary_url, json={'icon': 'bonus'})
+    assert bonus.status_code == 200 and bonus.json()['icon'] == 'bonus'
+    assert client.patch(salary_url, json={'icon': 'invalid-icon'}).status_code == 422
+    saved = {item['id']: item['icon'] for item in client.get(root + '/categories').json()}
+    assert saved == {coffee['id']: 'coffee', book['income']: 'bonus', book['expense']: 'tag'}
+    assert tx(client, book, key='bonus', kind='income').status_code == 200
+    stats = client.get(root + '/statistics').json()['categories']
+    assert {row['name']: row['icon'] for row in stats} == {'咖啡': 'coffee', '工资': 'bonus'}
+
+
 def test_refund_limits_dates_void_and_idempotency(client, book):
     expense = tx(client, book, amount='100.00').json()['item']
     ref = expense['id']

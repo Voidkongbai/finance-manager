@@ -1,7 +1,19 @@
 import re
+from pathlib import Path
+from typing import get_args
 
 from fastapi.testclient import TestClient
 from finance_manager.api import create_app
+from finance_manager.models import CategoryIcon
+
+
+def test_category_icon_keys_match_api():
+    frontend_icons = Path(__file__).resolve().parents[2] / 'frontend/src/utils/category-icons.ts'
+    keys = re.findall(
+        r"\bkey:\s*['\"]([a-z][a-z0-9_]*)['\"]", frontend_icons.read_text(encoding='utf-8'),
+    )
+    assert len(keys) == len(set(keys))
+    assert set(keys) == set(get_args(CategoryIcon))
 
 
 def test_ui_shell_assets_and_security(client):
