@@ -9,6 +9,7 @@ import EntryList from '../components/EntryList.vue'
 
 const entries = ref<Transaction[]>([])
 const busy = ref(true)
+const loaded = ref(false)
 const error = ref('')
 const assetBalance = computed(
   () =>
@@ -16,16 +17,20 @@ const assetBalance = computed(
       ?.net_balance,
 )
 
-onMounted(async () => {
+async function load() {
+  busy.value = true
+  error.value = ''
   try {
     const result = await bookRequest<Page<Transaction>>('/transactions?sort=newest&limit=6')
     entries.value = result.items
+    loaded.value = true
   } catch (e) {
     error.value = readable(e)
   } finally {
     busy.value = false
   }
-})
+}
+onMounted(load)
 </script>
 
 <template>
@@ -71,8 +76,8 @@ onMounted(async () => {
         <RouterLink class="quiet-link" to="/transactions">全部流水 ↗</RouterLink>
       </div>
       <AlertMessage :message="error" />
-      <p v-if="busy" class="hint" role="status">正在读取流水…</p>
-      <EntryList v-else-if="!error" :rows="entries" grouped />
+      <p v-if="busy && !entries.length" class="hint" role="status">正在读取流水…</p>
+      <EntryList v-if="loaded" :rows="entries" grouped @changed="load" />
     </article>
   </section>
 </template>

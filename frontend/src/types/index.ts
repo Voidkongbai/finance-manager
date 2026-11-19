@@ -48,9 +48,15 @@ export interface Transaction {
   destination_account_archived_name?: string
   category_id: string | null
   refund_of_id: string | null
+  refund_original_kind?: 'income' | 'expense'
   memo: string
   status: 'active' | 'void'
   void_reason: string
+}
+export interface TransactionDetail extends Transaction {
+  revision: string
+  refunded_amount?: Money
+  refundable_amount?: Money
 }
 export interface TransactionInput {
   kind: Kind

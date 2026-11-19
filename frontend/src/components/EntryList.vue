@@ -1,12 +1,37 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import { accountName, categoryById, categoryName, currentBook } from '../composables/ledger'
 import { kindNames, type Transaction } from '../types'
 import { money } from '../utils/finance'
 import { categoryGlyph } from '../utils/category-icons'
+import TransactionEditor from './TransactionEditor.vue'
 
-const props = defineProps<{ rows: Transaction[]; grouped?: boolean; actions?: boolean }>()
-defineEmits<{ refund: [row: Transaction]; void: [row: Transaction] }>()
+const props = defineProps<{ rows: Transaction[]; grouped?: boolean }>()
+defineEmits<{ changed: [] }>()
+const selected = ref('')
+let trigger: HTMLButtonElement | undefined
+function open(row: Transaction, event: MouseEvent) {
+  trigger = event.currentTarget as HTMLButtonElement
+  selected.value = row.id
+}
+async function close() {
+  selected.value = ''
+  await nextTick()
+  if (trigger?.isConnected) trigger.focus()
+}
+function amountKind(row: Transaction) {
+  if (row.kind === 'refund' && row.refund_original_kind === 'income') return 'expense'
+  return row.kind
+}
+function amountSign(row: Transaction) {
+  const kind = amountKind(row)
+  if (kind === 'expense') return '−'
+  return kind === 'income' || kind === 'refund' ? '+' : ''
+}
+function kindLabel(row: Transaction) {
+  if (row.kind === 'refund' && row.refund_original_kind === 'income') return '收入退回'
+  return kindNames[row.kind]
+}
 const groups = computed(() => {
   const dates = new Map<string, Transaction[]>()
   for (const row of props.rows) {
@@ -34,45 +59,47 @@ function accountLabel(row: Transaction) {
         <time :datetime="date">{{ date }}</time>
       </h3>
       <ul>
-        <li
-          v-for="row in entries"
-          :key="row.id"
-          class="entry-row"
-          :class="{ voided: row.status === 'void' }"
-        >
-          <span class="entry-icon" :data-kind="row.kind" aria-hidden="true">{{
-            row.category_id ? categoryGlyph(categoryById(row.category_id)?.icon) : glyphs[row.kind]
-          }}</span>
-          <div class="entry-description">
-            <strong>{{
-              row.category_id ? categoryName(row.category_id) : kindNames[row.kind]
-            }}</strong>
-            <span class="subtext"
-              >{{ accountLabel(row) }}<template v-if="row.memo"> · {{ row.memo }}</template></span
-            >
-            <span v-if="row.status === 'void'" class="subtext">已作废 · {{ row.void_reason }}</span>
-          </div>
-          <div class="entry-amount">
-            <strong :data-kind="row.kind"
-              >{{ row.kind === 'expense' ? '−' : ['income', 'refund'].includes(row.kind) ? '+' : ''
-              }}{{ money(row.amount) }}</strong
-            >
-            <span class="subtext">{{ currentBook()?.currency }} · {{ kindNames[row.kind] }}</span>
-            <div v-if="actions && row.status === 'active'" class="row-actions">
-              <button
-                v-if="row.kind === 'expense'"
-                class="text-button"
-                type="button"
-                @click="$emit('refund', row)"
+        <li v-for="row in entries" :key="row.id">
+          <button
+            type="button"
+            class="entry-row"
+            :class="{ voided: row.status === 'void' }"
+            aria-haspopup="dialog"
+            @click="open(row, $event)"
+          >
+            <span class="entry-icon" :data-kind="amountKind(row)" aria-hidden="true">{{
+              row.category_id
+                ? categoryGlyph(categoryById(row.category_id)?.icon)
+                : glyphs[row.kind]
+            }}</span>
+            <span class="entry-description">
+              <strong>{{
+                row.category_id ? categoryName(row.category_id) : kindLabel(row)
+              }}</strong>
+              <span class="subtext"
+                >{{ accountLabel(row) }}<template v-if="row.memo"> · {{ row.memo }}</template></span
               >
-                退款
-              </button>
-              <button class="text-button" type="button" @click="$emit('void', row)">作废</button>
-            </div>
-          </div>
+              <span v-if="row.status === 'void'" class="subtext"
+                >已作废 · {{ row.void_reason }}</span
+              >
+            </span>
+            <span class="entry-amount">
+              <strong :data-kind="amountKind(row)"
+                >{{ amountSign(row) }}{{ money(row.amount) }}</strong
+              >
+              <span class="subtext">{{ currentBook()?.currency }} · {{ kindLabel(row) }}</span>
+            </span>
+          </button>
         </li>
       </ul>
     </section>
     <p v-if="!rows.length" class="table-empty">暂无符合条件的流水</p>
+    <TransactionEditor
+      v-if="selected"
+      :key="selected"
+      :id="selected"
+      @close="close"
+      @changed="$emit('changed')"
+    />
   </div>
 </template>

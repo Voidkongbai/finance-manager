@@ -22,6 +22,7 @@
 | GET 空后缀 | 本账本详情 |
 | GET/POST /accounts、/categories | 可用资金账户/账本分类列表和幂等创建 |
 | GET/POST /transactions | 查询与幂等录入 |
+| GET/PUT /transactions/{id} | 查看流水详情或更新原流水 |
 | GET /transactions/{id} | 详情 |
 | POST /transactions/{id}/void | JSON `{reason}`，保留审计 |
 | GET /balances?as_of=YYYY-MM-DD | 兼容接口，返回本账本已有引用的账户及截至日的本账本有效流水 |
@@ -32,7 +33,7 @@
 
 ## 资金账户与全局余额
 
-登录后调用 `GET /api/balances?as_of=YYYY-MM-DD`，返回 `as_of` 和 `groups`。省略日期时返回全部有效流水计算的余额。每个有账户的币种返回一组，含 `currency`、`assets`（正余额之和）、`liabilities`（负余额绝对值之和）、`net_balance`（资产减负债）和 `items`。每项含共享账户 `id`、`currency`、`name`、`type`、`opening_balance`、`balance`、`origin_ledger_name` 和 `origin_external_key`。日期包含当日，开户余额视为期初。作废流水排除，退款增加实际收款账户余额，转账和还款同时记两端。此接口使用登录会话授权。
+登录后调用 `GET /api/balances?as_of=YYYY-MM-DD`，返回 `as_of` 和 `groups`。省略日期时返回全部有效流水计算的余额。每个有账户的币种返回一组，含 `currency`、`assets`（正余额之和）、`liabilities`（负余额绝对值之和）、`net_balance`（资产减负债）和 `items`。每项含共享账户 `id`、`currency`、`name`、`type`、`opening_balance`、`balance`、`origin_ledger_name` 和 `origin_external_key`。日期包含当日，开户余额视为期初。作废流水排除，支出退款增加退款收款账户余额，收入退回减少退款付款账户余额，转账和还款同时记两端。此接口使用登录会话授权。
 
 同一用户的同币种账本共享账户目录。账户用 `GET /accounts` 返回的 `shared_account_id` 稳定标识，可提交给流水、周期账单和 `account_id` 筛选。每项 `alias_ids` 包含当前账本已有的账户引用 ID，`id` 优先返回该账本已有引用。尚未建立引用时，`id` 为共享 ID，`external_key` 为候选外部键。历史流水和周期账单继续返回原引用 ID，客户端可通过 `alias_ids` 反查。账户首次用于该账本时建立引用。已停用账户从账户目录和余额中移除，历史流水仍保留原引用并可用原 ID 筛选。流水列表和详情按需附带 `source_account_archived_name` 或 `destination_account_archived_name`。有效账户与已停用账户之间的历史交易仍计入有效一方的余额。
 
@@ -44,9 +45,13 @@
 
 流水过滤start_date、end_date、kind、account_id、category_id、status=active/void/all；分页limit为1..200、offset≥0。起止日期均包含。排序默认 `sort=oldest`，查看最新流水可使用 `sort=newest`。
 
-金额字符串示例为 `"12.30"`，内部使用整数分。`income` 必须填写收入 `category_id`，`destination_account_id` 可省略或传 `null`。`expense` 必须填写支出 `category_id`，`source_account_id` 可省略或传 `null`。`refund` 必须填写有效原支出 `refund_of_id`，可省略收款账户和分类，分类自动继承原支出。`transfer` 和 `repayment` 必须指定两个不同账户，分类留空，还款目标须为信用卡。资金账户须属于当前登录用户和账本币种，分类及原支出引用须属于当前账本。普通收支与退款留空账户时仍参与收支统计，对账户余额无影响。自动external_key由网页生成；同键同规范内容返回created:false，异内容409。
+金额字符串示例为 `"12.30"`，内部使用整数分。`income` 必须填写收入 `category_id`，`destination_account_id` 可省略或传 `null`。`expense` 必须填写支出 `category_id`，`source_account_id` 可省略或传 `null`。`refund` 必须填写有效原收入或原支出的 `refund_of_id`。支出退款可填写 `destination_account_id`，收入退回可填写 `source_account_id`。两种退款均可留空账户，分类可省略并自动继承原流水。`transfer` 和 `repayment` 必须指定两个不同账户，分类留空，还款目标须为信用卡。资金账户须属于当前登录用户和账本币种，分类及原流水引用须属于当前账本。普通收支与退款留空账户时仍参与收支统计，对账户余额无影响。自动external_key由网页生成；同键同规范内容返回created:false，异内容409。
 
-开户余额独立，不计收入；资产为正欠款为负；退款累计不可超原支出，退款不能早于原支出且按退款发生日冲减。原支出有有效退款时不能作废。手续费单记支出。
+流水详情返回 `revision`。收入和支出详情另有 `refunded_amount`（有效退款合计）和 `refundable_amount`（剩余额度）。退款流水附带 `refund_original_kind`，列表也返回此字段。
+
+更新使用 `PUT /transactions/{id}`，请求体传详情中的 `revision`、`date`、`amount` 和编辑后的 `memo`、账户及分类。按类型适用的字段与创建一致，退款分类由原流水决定。更新成功返回最新详情，沿用原流水 ID、类型、外部键和关联。并发修改后以旧版本提交不同内容时返回 409，重新读取详情即可继续。原流水的新金额至少等于已退金额，新日期最晚可设为首笔有效退款日。改分类会同步到关联退款，并记入审计。已停用账户可保留在当前流水上。已作废流水只可查看。
+
+有效退款累计至多等于原流水金额，日期从原流水发生日起。原流水有有效退款时须先作废退款，才能作废原流水。统计按退款发生日冲减原分类。`income` 为收入扣除收入退回的结果。`refunds` 统计支出退款，`net_expense` 为原支出减支出退款。`net_income` 为扣除退回后的收入减净支出。开户余额独立于收支，手续费单记支出。
 
 错误：401未登录/过期，403来源/CSRF/Host不符，404账本不存在或无权访问，409幂等/退款/作废冲突，413大小或行数限制，422输入不合法，429登录限流，503数据库暂不可用。错误不回显密码、Cookie、会话或完整请求正文。Excel错误有sheet/row/message，整批回滚。
 

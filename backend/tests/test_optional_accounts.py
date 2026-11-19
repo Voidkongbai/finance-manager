@@ -104,8 +104,18 @@ def test_archive_cli_history_permissions_and_excel_roundtrip(client, book, tmp_p
     assert (before["net_balance"], after["net_balance"]) == ("792.00", "750.00")
     assert client.get("/api/statistics").json() == before_stats
     detail = client.get(second_root + "/transactions/" + transfer["id"]).json()
-    assert detail == {**transfer, "destination_account_archived_name": "合成黄金"}
-    assert client.get(second_root + "/transactions", params={"account_id": archived}).json()["items"] == [detail]
+    assert len(detail["revision"]) == 64
+    list_item = {key: value for key, value in detail.items() if key != "revision"}
+    assert list_item == {**transfer, "destination_account_archived_name": "合成黄金"}
+    assert client.get(second_root + "/transactions", params={"account_id": archived}).json()["items"] == [list_item]
+    amended = client.put(second_root + "/transactions/" + transfer["id"], json={
+        **{field: detail[field] for field in ("revision", "date", "amount",
+                                             "source_account_id", "destination_account_id")},
+        "memo": "共享账户历史更正",
+    })
+    assert amended.status_code == 200, amended.text
+    assert amended.json()["destination_account_id"] == detail["destination_account_id"]
+    assert amended.json()["destination_account_archived_name"] == "合成黄金"
     assert tx(client, second_book, "new", "transfer", destination_account_id=transfer["destination_account_id"]).status_code == 422
     assert tx(client, book, "new", source_account_id=archived).status_code == 422
     assert tx(client, book, "new", "refund", "1", refund_of_id=expense["id"],

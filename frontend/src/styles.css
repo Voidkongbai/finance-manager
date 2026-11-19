@@ -1144,6 +1144,24 @@ main {
   grid-template-columns: auto minmax(0, 1fr) minmax(0, auto);
   padding: 12px 0;
   column-gap: 12px;
+}
+.entry-group li {
+  border-bottom: 1px solid var(--line);
+}
+button.entry-row {
+  width: 100%;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+  font: inherit;
+}
+button.entry-row:hover,
+button.entry-row:focus-visible {
+  background: var(--surface-soft, #f3f4ef);
+}
+.asset-list li {
   border-bottom: 1px solid var(--line);
 }
 .entry-group li:last-child,
@@ -1191,15 +1209,30 @@ main {
 .entry-amount strong[data-kind='refund'] {
   color: var(--green);
 }
-.row-actions {
-  justify-content: flex-end;
+.transaction-refund {
+  border-top: 1px solid var(--line);
+  margin-top: 16px;
+  padding-top: 16px;
 }
-.entry-row .row-actions button {
-  min-height: 36px;
-  font-size: 12px;
+.transaction-refund h3 {
+  margin: 0;
 }
-.return-to-bills {
-  margin: -8px 0 16px;
+.transaction-refund p {
+  margin: 8px 0;
+}
+.transaction-refund small {
+  display: block;
+  margin-bottom: 8px;
+  color: var(--muted);
+}
+.transaction-details {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px 16px;
+}
+.transaction-details dd {
+  margin: 0;
+  overflow-wrap: anywhere;
 }
 
 .asset-list .account-card {

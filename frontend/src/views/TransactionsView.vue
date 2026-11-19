@@ -1,11 +1,9 @@
 <script setup lang="ts">
-import { nextTick, onMounted, reactive, ref } from 'vue'
-import { ledger, bookRequest, mutate, refresh } from '../composables/ledger'
+import { onMounted, reactive, ref } from 'vue'
+import { bookRequest } from '../composables/ledger'
 import { readable } from '../api/client'
 import { kindNames, type Page, type Transaction } from '../types'
 import AlertMessage from '../components/AlertMessage.vue'
-import ModalPanel from '../components/ModalPanel.vue'
-import TransactionForm from '../components/TransactionForm.vue'
 import EntryList from '../components/EntryList.vue'
 import AccountSelect from '../components/AccountSelect.vue'
 const filters = reactive({
@@ -19,13 +17,7 @@ const rows = ref<Transaction[]>([]),
   total = ref(0),
   offset = ref(0),
   loading = ref(false),
-  error = ref(''),
-  refundTarget = ref<Transaction | null>(null),
-  composing = ref(false),
-  voidTarget = ref<Transaction | null>(null),
-  reason = ref(''),
-  confirmed = ref(false),
-  voidError = ref('')
+  error = ref('')
 let version = 0
 async function load(reset = false) {
   if (reset) offset.value = 0
@@ -62,42 +54,11 @@ function reset() {
   })
   load(true)
 }
-async function refund(row: Transaction) {
-  if (ledger.writing) return
-  refundTarget.value = { ...row }
-  composing.value = true
-  await nextTick()
-  document.getElementById('record-panel')?.scrollIntoView({ block: 'start' })
-}
-function closeComposer() {
-  composing.value = false
-  refundTarget.value = null
-}
-function openVoid(row: Transaction) {
-  if (ledger.writing) return
-  voidTarget.value = row
-  reason.value = ''
-  confirmed.value = false
-  voidError.value = ''
-}
-async function voidRow() {
-  if (!voidTarget.value || !confirmed.value) return
-  const id = voidTarget.value.id
-  voidError.value = ''
-  try {
-    await mutate(async (c) => {
-      await bookRequest(
-        `/transactions/${id}/void`,
-        { method: 'POST', json: { reason: reason.value } },
-        c,
-      )
-      voidTarget.value = null
-      reason.value = ''
-      await refresh()
-      await load()
-    })
-  } catch (e) {
-    voidError.value = readable(e)
+async function reload() {
+  await load()
+  if (offset.value > 0 && offset.value >= total.value) {
+    offset.value = Math.max(0, Math.floor((total.value - 1) / 20) * 20)
+    await load()
   }
 }
 async function page(delta: number) {
@@ -109,12 +70,6 @@ onMounted(() => load())
 </script>
 <template>
   <section>
-    <TransactionForm v-if="composing" :refund-target="refundTarget" @saved="load()" />
-    <div v-if="composing" class="return-to-bills">
-      <button type="button" class="secondary" :disabled="ledger.writing" @click="closeComposer">
-        收起记账
-      </button>
-    </div>
     <article class="panel">
       <div class="panel-heading">
         <h2>流水明细</h2>
@@ -142,7 +97,7 @@ onMounted(() => load())
         ><button class="secondary" :disabled="loading">筛选</button
         ><button type="button" class="text-button" @click="reset">重置</button>
       </form>
-      <EntryList :rows="rows" grouped actions @refund="refund" @void="openVoid" />
+      <EntryList :rows="rows" grouped @changed="reload" />
       <div class="pagination">
         <button class="secondary" :disabled="loading || offset === 0" @click="page(-20)">
           上一页</button
@@ -152,35 +107,5 @@ onMounted(() => load())
         </button>
       </div>
     </article>
-    <ModalPanel
-      :open="!!voidTarget"
-      title="作废流水"
-      :busy="ledger.writing"
-      @close="voidTarget = null"
-      ><form id="void-form" @submit.prevent="voidRow">
-        <fieldset :disabled="ledger.writing">
-          <p>
-            {{ voidTarget?.date }} · {{ voidTarget ? kindNames[voidTarget.kind] : '' }} ·
-            {{ voidTarget?.amount }}
-          </p>
-          <label
-            >作废原因<textarea
-              v-model="reason"
-              name="reason"
-              required
-              maxlength="500"
-              rows="3"
-            ></textarea></label
-          ><label class="checkbox-label"
-            ><input
-              v-model="confirmed"
-              name="confirm"
-              type="checkbox"
-              required
-            />我确认作废，余额与统计将重新计算，原记录会保留。</label
-          ><AlertMessage :message="voidError" /><button class="danger">确认作废</button>
-        </fieldset>
-      </form></ModalPanel
-    >
   </section>
 </template>

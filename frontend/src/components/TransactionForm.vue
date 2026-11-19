@@ -4,84 +4,38 @@ import {
   ledger,
   bookRequest,
   accountById,
-  accountName,
-  categoryName,
   currentBook,
   mutate,
   refresh,
 } from '../composables/ledger'
 import { reserve } from '../api/idempotency'
 import { readable } from '../api/client'
-import { kindNames, type Kind, type Page, type Transaction, type TransactionInput } from '../types'
+import { kindNames, type Kind, type Transaction, type TransactionInput } from '../types'
 import { categoryGlyph } from '../utils/category-icons'
 import { dateKey } from '../utils/finance'
 import AlertMessage from './AlertMessage.vue'
 import AccountSelect from './AccountSelect.vue'
 const props = defineProps<{
-  refundTarget?: Transaction | null
   quick?: boolean
   initialDate?: string
 }>()
 const emit = defineEmits<{ saved: []; finish: [] }>()
-const kinds = Object.entries(kindNames) as [Kind, string][]
-const kind = ref<Kind>(props.refundTarget ? 'refund' : 'expense'),
+const kinds = (Object.entries(kindNames) as [Kind, string][]).filter(([kind]) => kind !== 'refund')
+const kind = ref<Kind>('expense'),
   date = ref(props.initialDate ?? dateKey()),
   amount = ref(''),
   source = ref(''),
   destination = ref(''),
   category = ref(''),
-  refund = ref(''),
   memo = ref(''),
   error = ref(''),
-  notice = ref(''),
-  expenses = ref<Transaction[]>([]),
-  loadingRefunds = ref(false)
+  notice = ref('')
 const pairedAccounts = computed(() => kind.value === 'transfer' || kind.value === 'repayment')
 const needSource = computed(() => kind.value === 'expense' || pairedAccounts.value)
 const needCategory = computed(() => ['expense', 'income'].includes(kind.value))
-const original = computed(() => expenses.value.find((t) => t.id === refund.value))
-let refundVersion = 0
-async function loadExpenses(selected = '') {
-  const mine = ++refundVersion
-  loadingRefunds.value = true
-  try {
-    let rows: Transaction[] = [],
-      offset = 0,
-      total = 1
-    while (offset < total) {
-      const data = await bookRequest<Page<Transaction>>(
-        `/transactions?kind=expense&status=active&limit=200&offset=${offset}`,
-      )
-      rows = rows.concat(data.items)
-      total = data.total
-      offset += 200
-    }
-    if (mine !== refundVersion) return
-    expenses.value = rows
-    refund.value = selected
-  } catch (e) {
-    error.value = readable(e)
-  } finally {
-    if (mine === refundVersion) loadingRefunds.value = false
-  }
-}
-watch(kind, async (value) => {
+watch(kind, () => {
   category.value = ''
-  if (value === 'refund') await loadExpenses(props.refundTarget?.id ?? '')
 })
-watch(
-  () => props.refundTarget,
-  async (value) => {
-    if (!value) return
-    amount.value = ''
-    memo.value = ''
-    destination.value = accountById(value.source_account_id)?.shared_account_id ?? ''
-    date.value = dateKey()
-    if (kind.value !== 'refund') kind.value = 'refund'
-    else await loadExpenses(value.id)
-  },
-  { immediate: true },
-)
 const availableCategories = computed(() =>
   ledger.categories.filter((item) => item.kind === kind.value),
 )
@@ -109,7 +63,6 @@ async function submit(event: Event) {
   if (kind.value !== 'expense' && destinationAccount)
     payload.destination_account_id = destinationAccount.shared_account_id
   if (needCategory.value) payload.category_id = category.value
-  if (kind.value === 'refund') payload.refund_of_id = refund.value
   try {
     await mutate(async (c) => {
       const pending = reserve(c.id, 'transaction', payload)
@@ -156,7 +109,7 @@ async function submit(event: Event) {
         </div>
         <label v-else
           >交易类型<select v-model="kind" name="kind">
-            <option v-for="(label, value) in kindNames" :key="value" :value="value">
+            <option v-for="[value, label] in kinds" :key="value" :value="value">
               {{ label }}
             </option>
           </select></label
@@ -218,25 +171,6 @@ async function submit(event: Event) {
               {{ categoryGlyph(c.icon) }} {{ c.name }}
             </option>
           </select></label
-        ><label v-if="kind === 'refund'" class="wide"
-          >原始支出<select v-model="refund" name="refund_of_id" required :disabled="loadingRefunds">
-            <option value="">{{ loadingRefunds ? '加载中…' : '请选择原支出' }}</option>
-            <option v-for="item in expenses" :key="item.id" :value="item.id">
-              {{ item.date }} ·
-              {{
-                item.source_account_id
-                  ? accountName(item.source_account_id, item.source_account_archived_name)
-                  : '未选账户'
-              }}
-              · {{ item.amount }} · {{ item.memo.slice(0, 35) }}
-            </option></select
-          ><small
-            >{{
-              original
-                ? `原金额 ${original.amount}；分类 ${categoryName(original.category_id)}。`
-                : '选择有效原始支出。'
-            }}累计退款不可超过原金额。</small
-          ></label
         ><label class="wide"
           >备注（选填）<input
             v-model="memo"
@@ -265,14 +199,14 @@ async function submit(event: Event) {
             v-if="quick"
             class="secondary"
             type="submit"
-            :disabled="loadingRefunds || (needCategory && !availableCategories.length)"
+            :disabled="needCategory && !availableCategories.length"
           >
             保存并再记
           </button>
           <button
             type="submit"
             :data-finish="quick ? 'true' : undefined"
-            :disabled="loadingRefunds || (quick && needCategory && !availableCategories.length)"
+            :disabled="quick && needCategory && !availableCategories.length"
           >
             {{ ledger.writing ? '处理中…' : quick ? '保存并完成' : '保存流水' }}
           </button>

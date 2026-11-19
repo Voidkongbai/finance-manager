@@ -132,23 +132,30 @@ def positive_amount(value: str) -> str:
     return display(money(value))
 
 
-class TransactionIn(Keyed):
-    kind: Literal["income", "expense", "transfer", "repayment", "refund"]
+class TransactionFields(Input):
     date: str
     amount: str
     source_account_id: str | None = Field(
-        default=None, min_length=1, max_length=80, description="支出可省略或传 null，转账和还款必填。",
+        default=None, min_length=1, max_length=80, description="支出及收入退回可省略或传 null，转账和还款必填。",
     )
     destination_account_id: str | None = Field(
-        default=None, min_length=1, max_length=80, description="收入和退款可省略或传 null，转账和还款必填。",
+        default=None, min_length=1, max_length=80, description="收入及支出退款可省略或传 null，转账和还款必填。",
     )
     category_id: str | None = Field(default=None, min_length=1, max_length=80)
-    refund_of_id: str | None = Field(default=None, min_length=1, max_length=80)
     memo: str = Field(default="", max_length=1000)
     _text = field_validator("memo")(safe_text)
 
     _amount = field_validator("amount")(positive_amount)
     _date = field_validator("date")(iso_date)
+
+
+class TransactionIn(TransactionFields, Keyed):
+    kind: Literal["income", "expense", "transfer", "repayment", "refund"]
+    refund_of_id: str | None = Field(default=None, min_length=1, max_length=80)
+
+
+class TransactionUpdate(TransactionFields):
+    revision: str = Field(pattern=r"^[a-f0-9]{64}$")
 
 
 class RecurringBillDetails(Input):

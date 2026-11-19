@@ -14,7 +14,7 @@ watch(
 )
 </script>
 <template>
-  <dialog ref="dialog" @cancel.prevent="!busy && emit('close')">
+  <dialog ref="dialog" :aria-label="title" @cancel.prevent="!busy && emit('close')">
     <div class="dialog-heading">
       <h2>{{ title }}</h2>
       <button

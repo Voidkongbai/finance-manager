@@ -61,6 +61,7 @@ it.each([false, true])('普通记账可留空账户，转账和还款仍必填�
   vi.stubGlobal('fetch', send)
   const view = mount(TransactionForm, { props: { quick }, global: { stubs: ['RouterLink'] } })
   try {
+    expect(view.text()).not.toContain('退款')
     const choose = async (kind: string, label: string) => {
       if (quick) {
         await view

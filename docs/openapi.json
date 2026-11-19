@@ -1003,6 +1003,81 @@
             }
           }
         }
+      },
+      "put": {
+        "tags": [
+          "流水"
+        ],
+        "summary": "Update Transaction",
+        "operationId": "update_transaction_api_ledgers__ledger_id__transactions__transaction_id__put",
+        "parameters": [
+          {
+            "name": "ledger_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Ledger Id"
+            }
+          },
+          {
+            "name": "transaction_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Transaction Id"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "写操作必需的会话绑定CSRF，GET可留空",
+              "title": "X-Csrf-Token"
+            },
+            "description": "写操作必需的会话绑定CSRF，GET可留空"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TransactionUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/ledgers/{ledger_id}/transactions/{transaction_id}/void": {
@@ -2765,7 +2840,7 @@
               }
             ],
             "title": "Source Account Id",
-            "description": "支出可省略或传 null，转账和还款必填。"
+            "description": "支出及收入退回可省略或传 null，转账和还款必填。"
           },
           "destination_account_id": {
             "anyOf": [
@@ -2779,7 +2854,7 @@
               }
             ],
             "title": "Destination Account Id",
-            "description": "收入和退款可省略或传 null，转账和还款必填。"
+            "description": "收入及支出退款可省略或传 null，转账和还款必填。"
           },
           "category_id": {
             "anyOf": [
@@ -2818,9 +2893,9 @@
         "type": "object",
         "required": [
           "external_key",
-          "kind",
           "date",
-          "amount"
+          "amount",
+          "kind"
         ],
         "title": "TransactionIn"
       },
@@ -3891,6 +3966,78 @@
           "groups"
         ],
         "title": "GlobalBalances"
+      },
+      "TransactionUpdate": {
+        "properties": {
+          "date": {
+            "type": "string",
+            "title": "Date"
+          },
+          "amount": {
+            "type": "string",
+            "title": "Amount"
+          },
+          "source_account_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Account Id",
+            "description": "支出及收入退回可省略或传 null，转账和还款必填。"
+          },
+          "destination_account_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Destination Account Id",
+            "description": "收入及支出退款可省略或传 null，转账和还款必填。"
+          },
+          "category_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category Id"
+          },
+          "memo": {
+            "type": "string",
+            "maxLength": 1000,
+            "title": "Memo",
+            "default": ""
+          },
+          "revision": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Revision"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "date",
+          "amount",
+          "revision"
+        ],
+        "title": "TransactionUpdate"
       }
     },
     "securitySchemes": {

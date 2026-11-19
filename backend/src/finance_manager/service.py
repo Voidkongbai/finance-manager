@@ -6,7 +6,7 @@ from uuid import uuid4
 
 from . import accounts
 from .db import now, audit_actor
-from .models import AccountIn, CategoryIn, DomainError, LedgerIn, TransactionIn, display, money
+from .models import AccountIn, CategoryIn, DomainError, LedgerIn, TransactionIn, TransactionUpdate, display, money
 
 
 def identifier() -> str:
@@ -46,6 +46,8 @@ def transaction_output(row, archived_names=None):
     row = dict(row)
     row["amount"] = display(row.pop("amount_cents"))
     row.pop("fingerprint", None)
+    if "original_kind" in row:
+        row["refund_original_kind"] = row.pop("original_kind")
     if archived_names:
         for side in ("source", "destination"):
             name = archived_names.get(row[f"{side}_account_id"])
@@ -55,11 +57,20 @@ def transaction_output(row, archived_names=None):
 
 
 def transaction_outputs(c, rows):
-    rows = list(rows)
+    rows = [dict(row) for row in rows]
     account_ids = {
         row[field] for row in rows for field in ("source_account_id", "destination_account_id") if row[field]
     }
     names = accounts.archived_names(c, account_ids)
+    originals = {row["refund_of_id"] for row in rows if row["refund_of_id"]}
+    if originals:
+        kinds = dict(c.execute(
+            "SELECT id,kind FROM transactions WHERE id IN (SELECT value FROM json_each(?))",
+            (json.dumps(sorted(originals)),),
+        ).fetchall())
+        for row in rows:
+            if row["refund_of_id"]:
+                row["original_kind"] = kinds[row["refund_of_id"]]
     return [transaction_output(row, names) for row in rows]
 
 
@@ -100,69 +111,101 @@ def update_category_icon(c, ledger_id, category_id, icon):
     return {**category, "icon": icon}
 
 
+TRANSACTION_FIELDS = (
+    "external_key", "kind", "date", "amount_cents", "source_account_id",
+    "destination_account_id", "category_id", "refund_of_id", "memo",
+)
+
+
+def fingerprint(values):
+    fields = {key: values[key] for key in TRANSACTION_FIELDS}
+    return hashlib.sha256(json.dumps(fields, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+def transaction_values(c, ledger_id, values, old, imported_archive_ids=frozenset()):
+    src, dst = values["source_account_id"], values["destination_account_id"]
+    cat, ref = values["category_id"], values["refund_of_id"]
+    kind = values["kind"]
+    original = None
+    if kind == "refund":
+        if not ref:
+            raise DomainError("退款必须关联原流水")
+        original = scoped(c, "transactions", ledger_id, ref)
+        if original["kind"] not in {"income", "expense"}:
+            raise DomainError("退款只能关联原始收入或支出")
+        valid = not (src if original["kind"] == "expense" else dst)
+        values["category_id"] = cat or original["category_id"]
+    elif kind in {"income", "expense"}:
+        valid = cat and not ref and not (src if kind == "income" else dst)
+        if cat and scoped(c, "categories", ledger_id, cat)["kind"] != kind:
+            raise DomainError("收入必须使用收入分类" if kind == "income" else "支出必须使用支出分类")
+    else:
+        valid = src and dst and not cat and not ref
+    if not valid:
+        raise DomainError("交易账户、分类或原流水字段与类型不匹配")
+    resolved = {}
+    for field, account_id in (("source_account_id", src), ("destination_account_id", dst)):
+        if account_id:
+            values[field], resolved[field] = accounts.bind(
+                c, ledger_id, account_id, preferred=old[field] if old else None,
+                imported_archive_ids=imported_archive_ids,
+            )
+    if kind in {"transfer", "repayment"}:
+        if resolved["source_account_id"]["id"] == resolved["destination_account_id"]["id"]:
+            raise DomainError("转出转入账户必须不同")
+        if kind == "repayment" and resolved["destination_account_id"]["type"] != "credit":
+            raise DomainError("还款的目标账户必须是信用卡")
+    return original
+
+
+def refund_totals(c, ledger_id, original_id, exclude_id=""):
+    # 逐行按整数分求和，避免 Excel 批量录入时 SQLite 整数聚合溢出。
+    rows = c.execute(
+        """SELECT date,amount_cents FROM transactions
+           WHERE ledger_id=? AND refund_of_id=? AND status='active' AND id<>?""",
+        (ledger_id, original_id, exclude_id),
+    )
+    total, earliest = 0, None
+    for row in rows:
+        total += row["amount_cents"]
+        earliest = min(earliest, row["date"]) if earliest else row["date"]
+    return total, earliest
+
+
+def validate_refund(c, ledger_id, values, original, status, exclude_id=""):
+    if values["category_id"] != original["category_id"]:
+        raise DomainError("退款分类必须与原流水相同")
+    if status == "active":
+        if original["status"] != "active":
+            raise DomainError("有效退款不能关联已作废支出" if original["kind"] == "expense" else "有效退款不能关联已作废收入")
+        if values["date"] < original["date"]:
+            raise DomainError("退款发生日不可早于原流水")
+        refunded, _ = refund_totals(c, ledger_id, original["id"], exclude_id)
+        if refunded + values["amount_cents"] > original["amount_cents"]:
+            raise DomainError("累计有效退款不可超过原流水金额", 409)
+
+
 def create_transaction(c, ledger_id, data: TransactionIn, *, imported_status="active", void_reason="",
                        exact_state=False, imported_archive_ids=frozenset()):
     ledger(c, ledger_id)
     values = data.model_dump(exclude={"amount"})
     values["amount_cents"] = money(data.amount)
-    src, dst, cat, ref = data.source_account_id, data.destination_account_id, data.category_id, data.refund_of_id
     old = c.execute("SELECT * FROM transactions WHERE ledger_id=? AND external_key=?", (ledger_id, data.external_key)).fetchone()
-    resolved = {}
-    for field, account_id in (("source_account_id", src), ("destination_account_id", dst)):
-        if account_id:
-            preferred = old[field] if old else None
-            values[field], resolved[field] = accounts.bind(
-                c, ledger_id, account_id, preferred=preferred, imported_archive_ids=imported_archive_ids,
-            )
-    if cat:
-        category = scoped(c, "categories", ledger_id, cat)
-    original = None
-    if data.kind == "income":
-        valid = not src and cat and not ref
-        if cat and category["kind"] != "income":
-            raise DomainError("收入必须使用收入分类")
-    elif data.kind == "expense":
-        valid = not dst and cat and not ref
-        if cat and category["kind"] != "expense":
-            raise DomainError("支出必须使用支出分类")
-    elif data.kind in {"transfer", "repayment"}:
-        valid = (
-            src and dst and not cat and not ref
-            and resolved["source_account_id"]["id"] != resolved["destination_account_id"]["id"]
-        )
-        if data.kind == "repayment" and dst and resolved["destination_account_id"]["type"] != "credit":
-            raise DomainError("还款的目标账户必须是信用卡")
-    else:
-        valid = not src and ref
-        if ref:
-            original = scoped(c, "transactions", ledger_id, ref)
-            if original["kind"] != "expense":
-                raise DomainError("退款只能关联原始支出")
-            if cat and cat != original["category_id"]:
-                raise DomainError("退款分类必须与原支出相同")
-            values["category_id"] = original["category_id"]
-            if data.date < original["date"]:
-                raise DomainError("退款发生日不可早于原支出")
-    if not valid:
-        raise DomainError("交易账户/分类/原支出字段与类型不匹配；转出转入账户必须不同")
-    digest = hashlib.sha256(json.dumps(values, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+    original = transaction_values(c, ledger_id, values, old, imported_archive_ids)
+    digest = fingerprint(values)
     if old:
-        if old["fingerprint"] != digest:
+        if exact_state:
+            if fingerprint(old) != digest:
+                raise DomainError("交易外部键已存在且当前内容不同", 409)
+            if old["status"] != imported_status or old["void_reason"] != void_reason:
+                raise DomainError("交易幂等键相同但作废状态/原因不同", 409)
+        elif old["fingerprint"] != digest and fingerprint(old) != digest:
+            if original and values["category_id"] != original["category_id"]:
+                raise DomainError("退款分类必须与原流水相同")
             raise DomainError("交易幂等键已存在且内容不同", 409)
-        if exact_state and (old["status"] != imported_status or old["void_reason"] != void_reason):
-            raise DomainError("交易幂等键相同但作废状态/原因不同", 409)
         return transaction_outputs(c, [old])[0], False
-    if original and values["amount_cents"] > original["amount_cents"]:
-        raise DomainError("退款金额不可超过原支出金额", 409)
-    if original and imported_status == "active":
-        if original["status"] != "active":
-            raise DomainError("有效退款不能关联已作废支出")
-        refunded = sum(row[0] for row in c.execute(
-            "SELECT amount_cents FROM transactions WHERE ledger_id=? AND refund_of_id=? AND status='active'",
-            (ledger_id, ref),
-        ))
-        if refunded + values["amount_cents"] > original["amount_cents"]:
-            raise DomainError("累计有效退款不可超过原支出金额", 409)
+    if original:
+        validate_refund(c, ledger_id, values, original, imported_status)
     row = {"id": identifier(), "ledger_id": ledger_id, **values, "status": imported_status,
            "void_reason": void_reason, "fingerprint": digest, "created_at": now(),
            "voided_at": now() if imported_status == "void" else None}
@@ -171,8 +214,60 @@ def create_transaction(c, ledger_id, data: TransactionIn, *, imported_status="ac
        category_id,refund_of_id,memo,status,void_reason,fingerprint,created_at,voided_at)
       VALUES(:id,:ledger_id,:external_key,:kind,:date,:amount_cents,:source_account_id,:destination_account_id,
        :category_id,:refund_of_id,:memo,:status,:void_reason,:fingerprint,:created_at,:voided_at)""", row)
-    audit(c, ledger_id, row["id"], "transaction.import" if exact_state else "transaction.create", transaction_output(row))
-    return transaction_output(row), True
+    item = transaction_outputs(c, [row])[0]
+    audit(c, ledger_id, row["id"], "transaction.import" if exact_state else "transaction.create", item)
+    return item, True
+
+
+def transaction_detail(c, ledger_id, row):
+    item = transaction_outputs(c, [row])[0]
+    item["revision"] = fingerprint(row)
+    if row["kind"] in {"income", "expense"}:
+        refunded, _ = refund_totals(c, ledger_id, row["id"])
+        item["refunded_amount"] = display(refunded)
+        item["refundable_amount"] = display(row["amount_cents"] - refunded if row["status"] == "active" else 0)
+    return item
+
+
+def update_transaction(c, ledger_id, transaction_id, data: TransactionUpdate):
+    row = scoped(c, "transactions", ledger_id, transaction_id)
+    if row["status"] != "active":
+        raise DomainError("已作废流水只能查看", 409)
+    values = {
+        **row, **data.model_dump(exclude={"revision", "amount"}),
+        "amount_cents": money(data.amount),
+    }
+    original = transaction_values(c, ledger_id, values, row)
+    previous = fingerprint(row)
+    if fingerprint(values) == previous:
+        return transaction_detail(c, ledger_id, row)
+    if data.revision != previous:
+        raise DomainError("流水已更新，请重新打开后编辑", 409)
+    if original:
+        validate_refund(c, ledger_id, values, original, row["status"], transaction_id)
+    if row["kind"] in {"income", "expense"}:
+        refunded, earliest = refund_totals(c, ledger_id, transaction_id)
+        if values["amount_cents"] < refunded:
+            raise DomainError("原流水金额不可低于累计有效退款", 409)
+        if earliest and values["date"] > earliest:
+            raise DomainError("原流水日期不可晚于最早的有效退款", 409)
+    c.execute("""UPDATE transactions SET date=:date,amount_cents=:amount_cents,memo=:memo,
+                 category_id=:category_id,source_account_id=:source_account_id,
+                 destination_account_id=:destination_account_id WHERE id=:id""", values)
+    audit(c, ledger_id, transaction_id, "transaction.update", {
+        "before": transaction_output(row), "after": transaction_output(values),
+    })
+    if row["category_id"] != values["category_id"]:
+        refunds = c.execute(
+            "SELECT id FROM transactions WHERE ledger_id=? AND refund_of_id=?", (ledger_id, transaction_id),
+        ).fetchall()
+        c.execute("UPDATE transactions SET category_id=? WHERE ledger_id=? AND refund_of_id=?",
+                  (values["category_id"], ledger_id, transaction_id))
+        for refund in refunds:
+            audit(c, ledger_id, refund["id"], "transaction.refund_category", {
+                "refund_of_id": transaction_id, "old": row["category_id"], "new": values["category_id"],
+            })
+    return transaction_detail(c, ledger_id, values)
 
 
 def void_transaction(c, ledger_id, transaction_id, reason):
@@ -183,7 +278,7 @@ def void_transaction(c, ledger_id, transaction_id, reason):
             raise DomainError("流水已作废，不能修改原作废原因", 409)
         return transaction_output(row)
     if c.execute("SELECT 1 FROM transactions WHERE ledger_id=? AND refund_of_id=? AND status='active' LIMIT 1", (ledger_id, transaction_id)).fetchone():
-        raise DomainError("原支出尚有有效退款，请先作废退款", 409)
+        raise DomainError("原流水尚有有效退款，请先作废退款", 409)
     c.execute("UPDATE transactions SET status='void',void_reason=?,voided_at=? WHERE id=?", (reason, now(), transaction_id))
     audit(c, ledger_id, transaction_id, "transaction.void", {"reason": reason})
     return transaction_output(scoped(c, "transactions", ledger_id, transaction_id))
@@ -257,9 +352,12 @@ def _report_query(books, start_date, end_date, category_name=None, *, spending_o
     source = f"""
         FROM transactions AS t
         JOIN categories AS c ON c.id=t.category_id AND c.ledger_id=t.ledger_id
+        LEFT JOIN transactions AS original ON original.id=t.refund_of_id AND original.ledger_id=t.ledger_id
         WHERE t.ledger_id IN (SELECT value FROM json_each(?))
           AND t.status='active' AND t.kind IN ({kinds})
     """
+    if spending_only:
+        source += " AND (t.kind='expense' OR original.kind='expense')"
     args = [json.dumps([book["id"] for book in books])]
     for condition, value in (("t.date>=?", start_date), ("t.date<=?", end_date), ("c.name=?", category_name)):
         if value is not None:
@@ -308,7 +406,8 @@ def _statistics(c, books, start_date, end_date, *, merge_categories=False, spend
     source, args = _report_query(books, start_date, end_date, category_name, spending_only=spending_only)
     sql = """
         SELECT t.kind, t.amount_cents, t.date, c.id AS category_id,
-               c.name AS category_name, c.kind AS category_kind, c.external_key, c.icon
+               c.name AS category_name, c.kind AS category_kind, c.external_key, c.icon,
+               original.kind AS original_kind
     """ + source + " ORDER BY t.ledger_id"
 
     metrics = {"income": "income", "expense": "gross_expense", "refund": "refunds"}
@@ -338,8 +437,12 @@ def _statistics(c, books, start_date, end_date, *, merge_categories=False, spend
         if month not in months:
             months[month] = empty()
         metric = metrics[row["kind"]]
+        amount = row["amount_cents"]
+        if row["kind"] == "refund" and row["original_kind"] == "income":
+            metric = "income"
+            amount = -amount
         for group in (total, months[month], categories[key]):
-            group[metric] += row["amount_cents"]
+            group[metric] += amount
 
     keys = sorted(categories) if merge_categories else sorted(
         categories, key=lambda key: category_info[key]["external_key"]

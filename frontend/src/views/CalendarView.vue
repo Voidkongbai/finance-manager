@@ -44,7 +44,10 @@ const byDate = computed(() => {
     bucket.rows.push(row)
     if (row.kind === 'income') bucket.income += cents(row.amount)
     if (row.kind === 'expense') bucket.spending += cents(row.amount)
-    if (row.kind === 'refund') bucket.spending -= cents(row.amount)
+    if (row.kind === 'refund') {
+      if (row.refund_original_kind === 'income') bucket.income -= cents(row.amount)
+      else bucket.spending -= cents(row.amount)
+    }
     result.set(row.date, bucket)
   }
   return result
@@ -67,40 +70,43 @@ function pick(value: string) {
   month.value = value.slice(0, 7)
 }
 
+async function load() {
+  const mine = ++requestVersion
+  error.value = ''
+  loading.value = true
+  const start = dateKey(bounds.value.first)
+  const end = dateKey(bounds.value.last)
+  try {
+    const entries: Transaction[] = []
+    let offset = 0
+    do {
+      const data = await bookRequest<Page<Transaction>>(
+        '/transactions?' +
+          new URLSearchParams({
+            start_date: start,
+            end_date: end,
+            status: 'active',
+            limit: '200',
+            offset: String(offset),
+          }),
+      )
+      if (mine !== requestVersion) return
+      entries.push(...data.items)
+      offset += data.items.length
+      if (!data.items.length || offset >= data.total) break
+    } while (true)
+    rows.value = entries
+  } catch (e) {
+    if (mine === requestVersion) error.value = readable(e)
+  } finally {
+    if (mine === requestVersion) loading.value = false
+  }
+}
 watch(
   month,
-  async () => {
-    const mine = ++requestVersion
-    error.value = ''
-    loading.value = true
+  () => {
     rows.value = []
-    const start = dateKey(bounds.value.first)
-    const end = dateKey(bounds.value.last)
-    try {
-      const entries: Transaction[] = []
-      let offset = 0
-      do {
-        const data = await bookRequest<Page<Transaction>>(
-          '/transactions?' +
-            new URLSearchParams({
-              start_date: start,
-              end_date: end,
-              status: 'active',
-              limit: '200',
-              offset: String(offset),
-            }),
-        )
-        if (mine !== requestVersion) return
-        entries.push(...data.items)
-        offset += data.items.length
-        if (!data.items.length || offset >= data.total) break
-      } while (true)
-      rows.value = entries
-    } catch (e) {
-      if (mine === requestVersion) error.value = readable(e)
-    } finally {
-      if (mine === requestVersion) loading.value = false
-    }
+    load()
   },
   { immediate: true },
 )
@@ -178,9 +184,10 @@ watch(
           <template v-if="showAmounts">
             <small
               v-if="byDate.get(cell.key)?.income"
-              class="positive"
+              :class="byDate.get(cell.key)!.income < 0n ? 'expense-text' : 'positive'"
               :title="decimal(byDate.get(cell.key)!.income)"
-              >+{{ calendarAmount(byDate.get(cell.key)!.income) }}</small
+              >{{ byDate.get(cell.key)!.income < 0n ? '−' : '+'
+              }}{{ calendarAmount(byDate.get(cell.key)!.income) }}</small
             >
             <small
               v-if="byDate.get(cell.key)?.spending"
@@ -204,13 +211,13 @@ watch(
           >记一笔</RouterLink
         >
       </div>
-      <p v-if="loading" class="hint" role="status">正在读取当月流水…</p>
-      <template v-else-if="!error">
+      <p v-if="loading && !rows.length" class="hint" role="status">正在读取当月流水…</p>
+      <template v-if="!error">
         <p v-if="activeDay" class="day-totals">
           收入 {{ money(decimal(activeDay.income)) }} · 净支出
           {{ money(decimal(activeDay.spending)) }} {{ currentBook()?.currency }}
         </p>
-        <EntryList :rows="activeDay?.rows ?? []" />
+        <EntryList :rows="activeDay?.rows ?? []" @changed="load" />
       </template>
     </article>
   </section>

@@ -24,7 +24,7 @@ from .limits import BodyLimitMiddleware
 from .models import (
     AccountIn, CategoryIconIn, CategoryIn, DomainError, GlobalBalances, LedgerIn, RecurringBillCreated,
     RecurringBillIn, RecurringBillOut, RecurringBillUpdate, RecurringEntryIn, RecurringMonth,
-    TransactionIn, VoidIn,
+    TransactionIn, TransactionUpdate, VoidIn,
 )
 
 
@@ -243,7 +243,12 @@ def create_app(database_path=None, mode=None, public_origin=None):
     def get_transaction(ledger_id: str, transaction_id: str):
         with db.reading(path) as c:
             service.ledger(c, ledger_id)
-            return service.transaction_outputs(c, [service.scoped(c, "transactions", ledger_id, transaction_id)])[0]
+            return service.transaction_detail(c, ledger_id, service.scoped(c, "transactions", ledger_id, transaction_id))
+
+    @app.put("/api/ledgers/{ledger_id}/transactions/{transaction_id}", dependencies=auth, tags=["流水"])
+    def update_transaction(ledger_id: str, transaction_id: str, data: TransactionUpdate):
+        with db.transaction(path) as c:
+            return service.update_transaction(c, ledger_id, transaction_id, data)
 
     @app.post("/api/ledgers/{ledger_id}/transactions/{transaction_id}/void", dependencies=auth, tags=["流水"])
     def void(ledger_id: str, transaction_id: str, data: VoidIn):
