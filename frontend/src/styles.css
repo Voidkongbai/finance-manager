@@ -1297,12 +1297,14 @@ button.entry-row:focus-visible {
 }
 .transaction-editor .transaction-refund dd {
   margin: 2px 0 0;
+  font-size: 13px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
 .transaction-editor .transaction-refund strong {
   color: var(--green);
+  font-weight: inherit;
 }
 .transaction-editor .transaction-refund small {
   display: block;
@@ -1320,6 +1322,20 @@ button.entry-row:focus-visible {
   }
   .transaction-editor .form-footer button {
     width: 100%;
+  }
+  .transaction-editor .transaction-refund dl {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+  .transaction-editor .transaction-refund dl > div {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: baseline;
+    gap: 8px;
+  }
+  .transaction-editor .transaction-refund dd {
+    margin: 0;
+    text-align: right;
   }
 }
 @media (forced-colors: active) {
