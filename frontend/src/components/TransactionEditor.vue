@@ -171,13 +171,19 @@ async function save(action: Parameters<typeof mutate>[0]) {
 </script>
 
 <template>
-  <ModalPanel :open="true" :title="title" :busy="ledger.writing" @close="emit('close')">
+  <ModalPanel
+    class="transaction-editor"
+    :open="true"
+    :title="title"
+    :busy="ledger.writing"
+    @close="emit('close')"
+  >
     <AlertMessage :message="notice" success />
     <AlertMessage :message="error" />
     <p v-if="loading" class="hint" role="status">正在读取流水…</p>
     <button v-else-if="!row" type="button" class="secondary" @click="load">重新读取</button>
     <template v-else>
-      <p class="hint">
+      <p class="hint transaction-summary">
         {{ row.kind === 'refund' ? (incomeRefund ? '收入退回' : '支出退款') : kindNames[row.kind] }}
         · {{ row.date }} · {{ money(row.amount) }} {{ currentBook()?.currency }}
       </p>
@@ -248,31 +254,43 @@ async function save(action: Parameters<typeof mutate>[0]) {
               >备注（选填）<input v-model="memo" name="memo" maxlength="1000"
             /></label>
             <div class="form-footer wide">
+              <button type="button" class="secondary" @click="changeMode('void')">作废流水</button>
               <button type="submit">保存修改</button>
-              <button type="button" class="text-button" @click="changeMode('void')">
-                作废流水
-              </button>
             </div>
           </fieldset>
         </form>
         <section v-if="row.refunded_amount !== undefined" class="transaction-refund">
-          <h3>退款</h3>
-          <p>
-            原金额 {{ money(row.amount) }} · 已退 {{ money(row.refunded_amount) }} · 可退
-            {{ money(row.refundable_amount ?? '0') }}
-          </p>
+          <div class="transaction-refund-heading">
+            <h3>退款</h3>
+            <button
+              v-if="allowRefund"
+              type="button"
+              class="secondary"
+              :disabled="ledger.writing"
+              @click="changeMode('refund')"
+            >
+              {{ refundIsOutflow ? '退回收入' : '发起退款' }}
+            </button>
+          </div>
+          <dl>
+            <div>
+              <dt>原金额</dt>
+              <dd>{{ money(row.amount) }}</dd>
+            </div>
+            <div>
+              <dt>已退</dt>
+              <dd>{{ money(row.refunded_amount) }}</dd>
+            </div>
+            <div>
+              <dt>可退</dt>
+              <dd>
+                <strong>{{ money(row.refundable_amount ?? '0') }}</strong>
+              </dd>
+            </div>
+          </dl>
           <small v-if="row.refunded_amount !== '0.00'"
             >原金额须覆盖已退金额，发生日期须在首次有效退款当日或之前。</small
           >
-          <button
-            v-if="allowRefund"
-            type="button"
-            class="secondary"
-            :disabled="ledger.writing"
-            @click="changeMode('refund')"
-          >
-            {{ refundIsOutflow ? '退回收入' : '发起退款' }}
-          </button>
         </section>
       </template>
       <form v-else-if="mode === 'refund'" id="refund-form" @submit.prevent="saveRefund">

@@ -124,7 +124,9 @@ it.each(['income', 'expense'] as const)('从原流水编辑并退款（%s）', a
       amount: '23.50',
       memo: '已编辑',
     })
-    expect(view.get('.transaction-refund').text()).toContain('可退 22.00')
+    const refund = view.get('.transaction-refund')
+    expect(refund.findAll('dt').map((label) => label.text())).toEqual(['原金额', '已退', '可退'])
+    expect(refund.findAll('dd').map((amount) => amount.text())).toEqual(['23.50', '1.50', '22.00'])
     await view
       .findAll('button')
       .find((button) => button.text() === refundText)!
@@ -152,7 +154,12 @@ it.each(['income', 'expense'] as const)('从原流水编辑并退款（%s）', a
       [movementField]: account.shared_account_id,
       amount: '3.25',
     })
-    expect(view.get('.transaction-refund').text()).toContain('可退 18.75')
+    expect(
+      view
+        .get('.transaction-refund')
+        .findAll('dd')
+        .map((amount) => amount.text()),
+    ).toEqual(['23.50', '4.75', '18.75'])
     expect(view.emitted('changed')).toHaveLength(2)
     await view.get('[role=dialog] button').trigger('click')
     expect(document.activeElement).toBe(originalRow.element)

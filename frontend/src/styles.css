@@ -1209,21 +1209,125 @@ button.entry-row:focus-visible {
 .entry-amount strong[data-kind='refund'] {
   color: var(--green);
 }
-.transaction-refund {
-  border-top: 1px solid var(--line);
-  margin-top: 16px;
-  padding-top: 16px;
+.transaction-editor {
+  width: min(540px, calc(100% - 24px));
+  max-width: none;
+  max-height: calc(100dvh - 24px);
+  padding: 16px 22px;
+  color: var(--ink);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 12px;
 }
-.transaction-refund h3 {
+.transaction-editor .dialog-heading {
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.transaction-editor .dialog-heading button {
+  min-width: 44px;
+  min-height: 44px;
+}
+.transaction-editor .transaction-summary {
+  margin-bottom: 12px;
+}
+.transaction-editor .form-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 14px;
+}
+.transaction-editor .form-grid > label {
+  gap: 4px;
+}
+.transaction-editor .wide {
+  grid-column: 1 / -1;
+}
+.transaction-editor .form-grid > p {
   margin: 0;
 }
-.transaction-refund p {
-  margin: 8px 0;
+.transaction-editor select {
+  appearance: none;
+  padding-inline-end: 36px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='m1 1.5 5 5 5-5' fill='none' stroke='%23656a60' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 14px center;
+  background-size: 12px 8px;
+  text-overflow: ellipsis;
 }
-.transaction-refund small {
-  display: block;
-  margin-bottom: 8px;
+.transaction-editor select:disabled {
+  opacity: 0.65;
+}
+.transaction-editor .form-footer {
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 8px;
+  padding-top: 0;
+}
+.transaction-editor .form-footer button,
+.transaction-editor .transaction-refund button {
+  width: auto;
+  min-height: 44px;
+  margin: 0;
+  white-space: nowrap;
+}
+.transaction-editor .transaction-refund {
+  margin-top: 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #f5f5ee;
+}
+.transaction-editor .transaction-refund-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.transaction-editor .transaction-refund h3 {
+  margin: 0;
+}
+.transaction-editor .transaction-refund dl {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 8px 0 0;
+}
+.transaction-editor .transaction-refund dt,
+.transaction-editor .transaction-refund small {
+  font-size: 12px;
   color: var(--muted);
+}
+.transaction-editor .transaction-refund dd {
+  margin: 2px 0 0;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.transaction-editor .transaction-refund strong {
+  color: var(--green);
+}
+.transaction-editor .transaction-refund small {
+  display: block;
+  margin-top: 8px;
+}
+@media (max-width: 520px) {
+  .transaction-editor {
+    padding: 12px 14px;
+  }
+  .transaction-editor .form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .transaction-editor .form-footer {
+    flex-direction: column;
+  }
+  .transaction-editor .form-footer button {
+    width: 100%;
+  }
+}
+@media (forced-colors: active) {
+  .transaction-editor select {
+    appearance: auto;
+    background-image: none;
+    padding-inline-end: 12px;
+  }
 }
 .transaction-details {
   display: grid;
