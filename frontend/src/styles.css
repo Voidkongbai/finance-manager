@@ -1493,19 +1493,47 @@ meter[data-color='expense']::-moz-meter-bar {
 .quick-record-panel {
   max-width: 790px;
 }
+.quick-record-panel .panel-heading {
+  flex-wrap: nowrap;
+  margin-bottom: 10px;
+  white-space: nowrap;
+}
+.quick-record-panel .panel-heading > .quiet-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 44px;
+}
 .record-kinds {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 6px;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #f5f5ee;
 }
 .record-kinds button {
   min-height: 44px;
-  padding: 5px;
+  padding: 5px 0;
+  background: transparent;
+  color: var(--ink);
+  white-space: nowrap;
+}
+.record-kinds button[aria-pressed='false']:enabled:hover {
+  background: #e6ece0;
 }
 .record-kinds button[aria-pressed='true'] {
-  background: #e6ece0;
-  border-color: #8da492;
-  color: var(--green);
+  background: var(--green);
+  color: white;
+}
+.record-kinds button:focus-visible {
+  outline-color: var(--green);
+  outline-offset: -3px;
+}
+.record-kinds button[aria-pressed='true']:focus-visible {
+  outline-color: white;
 }
 .record-amount input {
   font-size: 28px;

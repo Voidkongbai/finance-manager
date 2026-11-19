@@ -90,17 +90,18 @@ async function submit(event: Event) {
   <article class="panel" id="record-panel" :class="{ 'quick-record-panel': quick }">
     <div class="panel-heading">
       <h2>记一笔</h2>
-      <RouterLink v-if="quick" to="/transactions" class="quiet-link">查看流水 ↗</RouterLink>
+      <RouterLink v-if="quick" to="/transactions" class="quiet-link">
+        查看流水 <span aria-hidden="true">↗</span>
+      </RouterLink>
     </div>
     <AlertMessage :message="error" /><AlertMessage :message="notice" success />
     <form id="transaction-form" @submit.prevent="submit">
       <fieldset class="form-grid" :disabled="ledger.writing || ledger.loading">
-        <div v-if="quick" class="record-kinds wide" aria-label="交易类型">
+        <div v-if="quick" class="record-kinds wide" role="group" aria-label="交易类型">
           <button
             v-for="[value, label] in kinds"
             :key="value"
             type="button"
-            class="secondary"
             :aria-pressed="value === kind"
             @click="kind = value"
           >
