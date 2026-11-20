@@ -42,7 +42,7 @@ it('统计日期可一键查询，手填日期只在自定义中生效，保留�
   })
   vi.stubGlobal('fetch', send)
   vi.setSystemTime(new Date(2024, 1, 29, 23, 59))
-  const view = mount(OverviewView)
+  const view = mount(OverviewView, { attachTo: document.body })
   const button = (label: string) => view.findAll('button').find((item) => item.text() === label)!
   const start = 'input[name=start_date]'
   const end = 'input[name=end_date]'
@@ -52,7 +52,7 @@ it('统计日期可一键查询，手填日期只在自定义中生效，保留�
     expect(lastQuery().get('end_date')).toBe(last)
   }
   const submit = async () => {
-    await view.get('form').trigger('submit')
+    await button('查看统计').trigger('click')
     await flushPromises()
   }
 
@@ -97,7 +97,12 @@ it('统计日期可一键查询，手填日期只在自定义中生效，保留�
     const callsBeforeCustom = send.mock.calls.length
     await button('自定义').trigger('click')
     expect(button('自定义').attributes('aria-pressed')).toBe('true')
-    expect(view.findAll('input[type=date]')).toHaveLength(2)
+    expect(view.get('.statistics-periods > .switch-group + button[type=submit]').text()).toBe(
+      '查看统计',
+    )
+    expect(
+      view.findAll('.statistics-periods > button + .range-panel input[type=date]'),
+    ).toHaveLength(2)
     expect(send).toHaveBeenCalledTimes(callsBeforeCustom)
     await view.get(start).setValue('2023-04-03')
     await view.get(end).setValue('2023-04-02')

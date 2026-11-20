@@ -137,12 +137,10 @@ onUnmounted(() => controller.abort())
               {{ label }}
             </button>
           </div>
-          <div :class="{ 'range-panel': period === 'custom' }">
-            <template v-if="period === 'custom'">
-              <label>收支开始日<input v-model="start" name="start_date" type="date" /></label>
-              <label>收支结束日<input v-model="end" name="end_date" type="date" /></label>
-            </template>
-            <button type="submit" :disabled="!selected.length">查看统计</button>
+          <button type="submit" :disabled="!selected.length">查看统计</button>
+          <div v-if="period === 'custom'" class="range-panel">
+            <label>收支开始日<input v-model="start" name="start_date" type="date" /></label>
+            <label>收支结束日<input v-model="end" name="end_date" type="date" /></label>
           </div>
         </div>
       </fieldset>
