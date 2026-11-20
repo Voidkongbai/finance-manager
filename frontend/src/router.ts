@@ -33,6 +33,11 @@ export const router = createRouter({
       component: () => import('./views/RecurringBillsView.vue'),
       meta: { title: '周期账单' },
     },
+    {
+      path: '/assets',
+      component: () => import('./views/PhysicalAssetsView.vue'),
+      meta: { title: '实物资产' },
+    },
     { path: '/more', component: () => import('./views/MoreView.vue'), meta: { title: '我的' } },
     {
       path: '/transactions',

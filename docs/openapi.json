@@ -2571,6 +2571,710 @@
           }
         }
       }
+    },
+    "/api/assets": {
+      "get": {
+        "tags": [
+          "实物资产"
+        ],
+        "summary": "Physical Assets",
+        "description": "返回当前用户的物件与持有中的实物汇总，币种为 CNY。",
+        "operationId": "physical_assets_api_assets_get",
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "写操作必需的会话绑定CSRF，GET可留空",
+              "title": "X-Csrf-Token"
+            },
+            "description": "写操作必需的会话绑定CSRF，GET可留空"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetInventory"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/assets/items": {
+      "post": {
+        "tags": [
+          "实物资产"
+        ],
+        "summary": "Add Asset",
+        "operationId": "add_asset_api_assets_items_post",
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "写操作必需的会话绑定CSRF，GET可留空",
+              "title": "X-Csrf-Token"
+            },
+            "description": "写操作必需的会话绑定CSRF，GET可留空"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssetCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetDetail"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/assets/items/{key}": {
+      "get": {
+        "tags": [
+          "实物资产"
+        ],
+        "summary": "Asset Detail",
+        "operationId": "asset_detail_api_assets_items__key__get",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$",
+              "title": "Key"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "写操作必需的会话绑定CSRF，GET可留空",
+              "title": "X-Csrf-Token"
+            },
+            "description": "写操作必需的会话绑定CSRF，GET可留空"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetDetail"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "实物资产"
+        ],
+        "summary": "Edit Asset",
+        "operationId": "edit_asset_api_assets_items__key__put",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$",
+              "title": "Key"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "写操作必需的会话绑定CSRF，GET可留空",
+              "title": "X-Csrf-Token"
+            },
+            "description": "写操作必需的会话绑定CSRF，GET可留空"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssetUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetDetail"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/assets/items/{key}/status": {
+      "put": {
+        "tags": [
+          "实物资产"
+        ],
+        "summary": "Change Asset Status",
+        "operationId": "change_asset_status_api_assets_items__key__status_put",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$",
+              "title": "Key"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "写操作必需的会话绑定CSRF，GET可留空",
+              "title": "X-Csrf-Token"
+            },
+            "description": "写操作必需的会话绑定CSRF，GET可留空"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssetStatus"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetDetail"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/assets/items/{key}/valuations": {
+      "post": {
+        "tags": [
+          "实物资产"
+        ],
+        "summary": "Add Asset Valuation",
+        "operationId": "add_asset_valuation_api_assets_items__key__valuations_post",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$",
+              "title": "Key"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "写操作必需的会话绑定CSRF，GET可留空",
+              "title": "X-Csrf-Token"
+            },
+            "description": "写操作必需的会话绑定CSRF，GET可留空"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ValuationCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetDetail"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/assets/categories": {
+      "post": {
+        "tags": [
+          "实物资产"
+        ],
+        "summary": "Add Asset Category",
+        "operationId": "add_asset_category_api_assets_categories_post",
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "写操作必需的会话绑定CSRF，GET可留空",
+              "title": "X-Csrf-Token"
+            },
+            "description": "写操作必需的会话绑定CSRF，GET可留空"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssetCategory"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetCategory"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/assets/categories/{key}": {
+      "put": {
+        "tags": [
+          "实物资产"
+        ],
+        "summary": "Edit Asset Category",
+        "operationId": "edit_asset_category_api_assets_categories__key__put",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$",
+              "title": "Key"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "写操作必需的会话绑定CSRF，GET可留空",
+              "title": "X-Csrf-Token"
+            },
+            "description": "写操作必需的会话绑定CSRF，GET可留空"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssetCategoryFields"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetCategory"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "实物资产"
+        ],
+        "summary": "Delete Asset Category",
+        "operationId": "delete_asset_category_api_assets_categories__key__delete",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$",
+              "title": "Key"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "写操作必需的会话绑定CSRF，GET可留空",
+              "title": "X-Csrf-Token"
+            },
+            "description": "写操作必需的会话绑定CSRF，GET可留空"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "boolean"
+                  },
+                  "title": "Response Delete Asset Category Api Assets Categories  Key  Delete"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/assets/backup/export": {
+      "get": {
+        "tags": [
+          "实物资产"
+        ],
+        "summary": "Export Asset Backup",
+        "description": "下载与物件簿基础字段兼容的实物资产 JSON。",
+        "operationId": "export_asset_backup_api_assets_backup_export_get",
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "写操作必需的会话绑定CSRF，GET可留空",
+              "title": "X-Csrf-Token"
+            },
+            "description": "写操作必需的会话绑定CSRF，GET可留空"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/assets/backup/import": {
+      "post": {
+        "tags": [
+          "实物资产"
+        ],
+        "summary": "Import Asset Backup",
+        "description": "合并本账号的实物资产备份。同 ID 物件保留本机版本，异常时整份回滚。",
+        "operationId": "import_asset_backup_api_assets_backup_import_post",
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "写操作必需的会话绑定CSRF，GET可留空",
+              "title": "X-Csrf-Token"
+            },
+            "description": "写操作必需的会话绑定CSRF，GET可留空"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_import_asset_backup_api_assets_backup_import_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -4038,6 +4742,994 @@
           "revision"
         ],
         "title": "TransactionUpdate"
+      },
+      "AssetCategory": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "icon": {
+            "type": "string",
+            "enum": [
+              "tag",
+              "food",
+              "takeout",
+              "coffee",
+              "snacks",
+              "fruit",
+              "groceries",
+              "drinks",
+              "bakery",
+              "transport",
+              "bus",
+              "car",
+              "fuel",
+              "parking",
+              "taxi",
+              "travel",
+              "home",
+              "rent",
+              "utilities",
+              "household",
+              "furniture",
+              "repairs",
+              "cleaning",
+              "phone",
+              "shopping",
+              "clothing",
+              "technology",
+              "health",
+              "fitness",
+              "beauty",
+              "pet",
+              "gift",
+              "charity",
+              "learning",
+              "entertainment",
+              "subscription",
+              "gaming",
+              "music",
+              "tickets",
+              "salary",
+              "bonus",
+              "reimbursement",
+              "freelance",
+              "investment",
+              "interest",
+              "insurance"
+            ],
+            "title": "Icon",
+            "default": "tag"
+          },
+          "id": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$",
+            "title": "Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "id"
+        ],
+        "title": "AssetCategory"
+      },
+      "AssetCategoryFields": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "icon": {
+            "type": "string",
+            "enum": [
+              "tag",
+              "food",
+              "takeout",
+              "coffee",
+              "snacks",
+              "fruit",
+              "groceries",
+              "drinks",
+              "bakery",
+              "transport",
+              "bus",
+              "car",
+              "fuel",
+              "parking",
+              "taxi",
+              "travel",
+              "home",
+              "rent",
+              "utilities",
+              "household",
+              "furniture",
+              "repairs",
+              "cleaning",
+              "phone",
+              "shopping",
+              "clothing",
+              "technology",
+              "health",
+              "fitness",
+              "beauty",
+              "pet",
+              "gift",
+              "charity",
+              "learning",
+              "entertainment",
+              "subscription",
+              "gaming",
+              "music",
+              "tickets",
+              "salary",
+              "bonus",
+              "reimbursement",
+              "freelance",
+              "investment",
+              "interest",
+              "insurance"
+            ],
+            "title": "Icon",
+            "default": "tag"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "AssetCategoryFields"
+      },
+      "AssetCreate": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "category_id": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$",
+            "title": "Category Id",
+            "default": "other"
+          },
+          "location": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Location",
+            "default": ""
+          },
+          "emoji": {
+            "type": "string",
+            "maxLength": 16,
+            "title": "Emoji",
+            "default": ""
+          },
+          "unit_price": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,11})(\\.[0-9]{1,2})?$",
+            "title": "Unit Price"
+          },
+          "quantity": {
+            "type": "integer",
+            "maximum": 1000000.0,
+            "minimum": 1.0,
+            "title": "Quantity",
+            "default": 1
+          },
+          "purchase_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Purchase Date"
+          },
+          "tags": {
+            "items": {
+              "type": "string",
+              "maxLength": 40,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 30,
+            "title": "Tags"
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 2000,
+            "title": "Note",
+            "default": ""
+          },
+          "id": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$",
+            "title": "Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "unit_price",
+          "id"
+        ],
+        "title": "AssetCreate"
+      },
+      "AssetDetail": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "category_id": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$",
+            "title": "Category Id",
+            "default": "other"
+          },
+          "location": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Location",
+            "default": ""
+          },
+          "emoji": {
+            "type": "string",
+            "maxLength": 16,
+            "title": "Emoji",
+            "default": ""
+          },
+          "unit_price": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,11})(\\.[0-9]{1,2})?$",
+            "title": "Unit Price"
+          },
+          "quantity": {
+            "type": "integer",
+            "maximum": 1000000.0,
+            "minimum": 1.0,
+            "title": "Quantity",
+            "default": 1
+          },
+          "purchase_date": {
+            "type": "string",
+            "title": "Purchase Date"
+          },
+          "tags": {
+            "items": {
+              "type": "string",
+              "maxLength": 40,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 30,
+            "title": "Tags"
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 2000,
+            "title": "Note",
+            "default": ""
+          },
+          "id": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$",
+            "title": "Id"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "holding",
+              "archived",
+              "disposed"
+            ],
+            "title": "Status"
+          },
+          "status_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Date"
+          },
+          "revision": {
+            "type": "integer",
+            "title": "Revision"
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "title": "Updated At"
+          },
+          "cost": {
+            "type": "string",
+            "title": "Cost"
+          },
+          "holding_days": {
+            "type": "integer",
+            "title": "Holding Days"
+          },
+          "daily_cost": {
+            "type": "string",
+            "title": "Daily Cost"
+          },
+          "latest_valuation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Valuation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "depreciation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Depreciation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "valuations": {
+            "items": {
+              "$ref": "#/components/schemas/Valuation"
+            },
+            "type": "array",
+            "title": "Valuations"
+          },
+          "history": {
+            "items": {
+              "$ref": "#/components/schemas/AssetEvent"
+            },
+            "type": "array",
+            "title": "History"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "unit_price",
+          "purchase_date",
+          "id",
+          "status",
+          "status_date",
+          "revision",
+          "created_at",
+          "updated_at",
+          "cost",
+          "holding_days",
+          "daily_cost",
+          "latest_valuation",
+          "depreciation",
+          "valuations",
+          "history"
+        ],
+        "title": "AssetDetail"
+      },
+      "AssetEvent": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "action": {
+            "type": "string",
+            "title": "Action"
+          },
+          "detail": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Detail"
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "action",
+          "detail",
+          "created_at"
+        ],
+        "title": "AssetEvent"
+      },
+      "AssetInventory": {
+        "properties": {
+          "currency": {
+            "type": "string",
+            "const": "CNY",
+            "title": "Currency",
+            "default": "CNY"
+          },
+          "as_of": {
+            "type": "string",
+            "title": "As Of"
+          },
+          "categories": {
+            "items": {
+              "$ref": "#/components/schemas/AssetCategory"
+            },
+            "type": "array",
+            "title": "Categories"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AssetItem"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/AssetSummary"
+          }
+        },
+        "type": "object",
+        "required": [
+          "as_of",
+          "categories",
+          "items",
+          "summary"
+        ],
+        "title": "AssetInventory"
+      },
+      "AssetItem": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "category_id": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$",
+            "title": "Category Id",
+            "default": "other"
+          },
+          "location": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Location",
+            "default": ""
+          },
+          "emoji": {
+            "type": "string",
+            "maxLength": 16,
+            "title": "Emoji",
+            "default": ""
+          },
+          "unit_price": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,11})(\\.[0-9]{1,2})?$",
+            "title": "Unit Price"
+          },
+          "quantity": {
+            "type": "integer",
+            "maximum": 1000000.0,
+            "minimum": 1.0,
+            "title": "Quantity",
+            "default": 1
+          },
+          "purchase_date": {
+            "type": "string",
+            "title": "Purchase Date"
+          },
+          "tags": {
+            "items": {
+              "type": "string",
+              "maxLength": 40,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 30,
+            "title": "Tags"
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 2000,
+            "title": "Note",
+            "default": ""
+          },
+          "id": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$",
+            "title": "Id"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "holding",
+              "archived",
+              "disposed"
+            ],
+            "title": "Status"
+          },
+          "status_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Date"
+          },
+          "revision": {
+            "type": "integer",
+            "title": "Revision"
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "title": "Updated At"
+          },
+          "cost": {
+            "type": "string",
+            "title": "Cost"
+          },
+          "holding_days": {
+            "type": "integer",
+            "title": "Holding Days"
+          },
+          "daily_cost": {
+            "type": "string",
+            "title": "Daily Cost"
+          },
+          "latest_valuation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Valuation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "depreciation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Depreciation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "unit_price",
+          "purchase_date",
+          "id",
+          "status",
+          "status_date",
+          "revision",
+          "created_at",
+          "updated_at",
+          "cost",
+          "holding_days",
+          "daily_cost",
+          "latest_valuation",
+          "depreciation"
+        ],
+        "title": "AssetItem"
+      },
+      "AssetStatus": {
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Revision"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "holding",
+              "archived",
+              "disposed"
+            ],
+            "title": "Status"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "revision",
+          "status"
+        ],
+        "title": "AssetStatus"
+      },
+      "AssetSummary": {
+        "properties": {
+          "records": {
+            "type": "integer",
+            "title": "Records"
+          },
+          "quantity": {
+            "type": "integer",
+            "title": "Quantity"
+          },
+          "cost": {
+            "type": "string",
+            "title": "Cost"
+          },
+          "appraised_value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Appraised Value"
+          },
+          "unappraised": {
+            "type": "integer",
+            "title": "Unappraised"
+          },
+          "daily_sum": {
+            "type": "string",
+            "title": "Daily Sum"
+          },
+          "daily_weighted": {
+            "type": "string",
+            "title": "Daily Weighted"
+          },
+          "by_category": {
+            "items": {
+              "$ref": "#/components/schemas/CategorySummary"
+            },
+            "type": "array",
+            "title": "By Category"
+          }
+        },
+        "type": "object",
+        "required": [
+          "records",
+          "quantity",
+          "cost",
+          "appraised_value",
+          "unappraised",
+          "daily_sum",
+          "daily_weighted",
+          "by_category"
+        ],
+        "title": "AssetSummary"
+      },
+      "AssetUpdate": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "category_id": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$",
+            "title": "Category Id",
+            "default": "other"
+          },
+          "location": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Location",
+            "default": ""
+          },
+          "emoji": {
+            "type": "string",
+            "maxLength": 16,
+            "title": "Emoji",
+            "default": ""
+          },
+          "unit_price": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,11})(\\.[0-9]{1,2})?$",
+            "title": "Unit Price"
+          },
+          "quantity": {
+            "type": "integer",
+            "maximum": 1000000.0,
+            "minimum": 1.0,
+            "title": "Quantity",
+            "default": 1
+          },
+          "purchase_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Purchase Date"
+          },
+          "tags": {
+            "items": {
+              "type": "string",
+              "maxLength": 40,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 30,
+            "title": "Tags"
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 2000,
+            "title": "Note",
+            "default": ""
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Revision"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "unit_price",
+          "revision"
+        ],
+        "title": "AssetUpdate"
+      },
+      "Body_import_asset_backup_api_assets_backup_import_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "title": "Body_import_asset_backup_api_assets_backup_import_post"
+      },
+      "CategorySummary": {
+        "properties": {
+          "category_id": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$",
+            "title": "Category Id"
+          },
+          "records": {
+            "type": "integer",
+            "title": "Records"
+          },
+          "quantity": {
+            "type": "integer",
+            "title": "Quantity"
+          },
+          "cost": {
+            "type": "string",
+            "title": "Cost"
+          },
+          "appraised_value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Appraised Value"
+          },
+          "unappraised": {
+            "type": "integer",
+            "title": "Unappraised"
+          }
+        },
+        "type": "object",
+        "required": [
+          "category_id",
+          "records",
+          "quantity",
+          "cost",
+          "appraised_value",
+          "unappraised"
+        ],
+        "title": "CategorySummary"
+      },
+      "Depreciation": {
+        "properties": {
+          "amount": {
+            "type": "string",
+            "title": "Amount"
+          },
+          "percent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Percent"
+          },
+          "days": {
+            "type": "integer",
+            "title": "Days"
+          },
+          "daily_loss": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily Loss"
+          }
+        },
+        "type": "object",
+        "required": [
+          "amount",
+          "percent",
+          "days",
+          "daily_loss"
+        ],
+        "title": "Depreciation"
+      },
+      "ImportResult": {
+        "properties": {
+          "added_items": {
+            "type": "integer",
+            "title": "Added Items"
+          },
+          "skipped_items": {
+            "type": "integer",
+            "title": "Skipped Items"
+          },
+          "added_categories": {
+            "type": "integer",
+            "title": "Added Categories"
+          },
+          "skipped_images": {
+            "type": "integer",
+            "title": "Skipped Images"
+          }
+        },
+        "type": "object",
+        "required": [
+          "added_items",
+          "skipped_items",
+          "added_categories",
+          "skipped_images"
+        ],
+        "title": "ImportResult"
+      },
+      "Valuation": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$",
+            "title": "Id"
+          },
+          "date": {
+            "type": "string",
+            "title": "Date"
+          },
+          "amount": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,11})(\\.[0-9]{1,2})?$",
+            "title": "Amount"
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 2000,
+            "title": "Note",
+            "default": ""
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "date",
+          "amount",
+          "created_at"
+        ],
+        "title": "Valuation"
+      },
+      "ValuationCreate": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$",
+            "title": "Id"
+          },
+          "date": {
+            "type": "string",
+            "title": "Date"
+          },
+          "amount": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,11})(\\.[0-9]{1,2})?$",
+            "title": "Amount"
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 2000,
+            "title": "Note",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "date",
+          "amount"
+        ],
+        "title": "ValuationCreate"
       }
     },
     "securitySchemes": {

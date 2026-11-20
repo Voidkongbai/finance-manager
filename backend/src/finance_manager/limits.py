@@ -9,7 +9,8 @@ class BodyLimitMiddleware:
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http" or scope["method"] not in {"POST", "PUT", "PATCH"}:
             return await self.app(scope, receive, send)
-        limit = 5 * 1024 * 1024 + 64 * 1024 if scope["path"].endswith("/excel/import") else 256 * 1024
+        upload = scope["path"].endswith(("/excel/import", "/assets/backup/import"))
+        limit = 5 * 1024 * 1024 + 64 * 1024 if upload else 256 * 1024
         chunks, size = [], 0
         while True:
             message = await receive()

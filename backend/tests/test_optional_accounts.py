@@ -194,7 +194,8 @@ def test_v6_migration_and_archive_preserve_all_3403_original_rows(tmp_path):
     summary = account_migration.archive(path, "legacy-owner", ["gold", "fund", "placeholder"])
     assert [item["transactions"] for item in summary["accounts"]] == [31, 2, 9]
     with db.reading(path) as c:
-        assert c.execute("PRAGMA user_version").fetchone()[0] == 7
+        assert c.execute("PRAGMA user_version").fetchone()[0] == db.SCHEMA_VERSION
+        assert c.execute("SELECT 1 FROM schema_migrations WHERE version=7").fetchone() is not None
         assert c.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert c.execute("PRAGMA foreign_key_check").fetchall() == []
         assert c.execute("SELECT * FROM transactions ORDER BY id").fetchall() == original_rows

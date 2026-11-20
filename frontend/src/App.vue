@@ -22,6 +22,7 @@ const links = [
   ['/recurring', '↻', '周期账单'],
   ['/statistics', '▥', '收支统计'],
   ['/accounts', '▤', '资金账户'],
+  ['/assets', '◇', '实物资产'],
   ['/categories', '▦', '收支分类'],
   ['/excel', '⇄', '导入与导出'],
   ['/security', '◇', '个人安全'],
@@ -31,6 +32,7 @@ const mobileLinks = [
   ['/calendar', '▦', '日历'],
   ['/record', '+', '记一笔'],
   ['/statistics', '▥', '统计'],
+  ['/assets', '◇', '实物资产'],
   ['/more', '◎', '我的'],
 ] as const
 const mobileRoot = computed(() => {
@@ -38,6 +40,7 @@ const mobileRoot = computed(() => {
     return '/more'
   return route.path === '/transactions' ? '/' : route.path
 })
+const accountPage = computed(() => ['/assets', '/security', '/more'].includes(route.path))
 watch(
   () => auth.user?.id,
   async (id) => {
@@ -46,7 +49,7 @@ watch(
     name.value = ''
     error.value = ''
     if (!id) {
-      await router.replace('/login')
+      if (auth.ready) await router.replace('/login')
       return
     }
     try {
@@ -133,7 +136,7 @@ async function exit() {
           <RouterLink class="mobile-brand" to="/">账与本</RouterLink>
           <h1>{{ route.meta.title }}</h1>
         </div>
-        <div class="book-switch">
+        <div v-if="route.path !== '/assets'" class="book-switch">
           <label for="ledger-select">当前账本</label
           ><select
             id="ledger-select"
@@ -156,6 +159,7 @@ async function exit() {
         </div>
         <button
           type="button"
+          v-if="route.path !== '/assets'"
           class="secondary mobile-book"
           :disabled="ledger.writing || ledger.loading || creating"
           @click="pickingBook = true"
@@ -180,19 +184,16 @@ async function exit() {
         </div>
       </div>
       <AlertMessage :message="error" />
-      <div v-if="ledger.loading" class="hint" role="status">正在加载当前账本…</div>
-      <section
-        v-if="!ledger.loading && !ledger.id && !['/security', '/more'].includes(route.path)"
-        class="empty-state"
-      >
+      <div v-if="ledger.loading && !accountPage" class="hint" role="status">正在加载当前账本…</div>
+      <section v-if="!ledger.loading && !ledger.id && !accountPage" class="empty-state">
         <span class="empty-symbol">＋</span>
         <h2>从第一本账开始</h2>
         <p>创建账本，再添加账户与分类。不会自动写入示例交易。</p>
         <button @click="newBook = true">创建账本</button>
       </section>
       <RouterView
-        v-else-if="ledger.id || ['/security', '/more'].includes(route.path)"
-        :key="auth.user.id + ':' + ledger.id"
+        v-else-if="ledger.id || accountPage"
+        :key="auth.user.id + ':' + (accountPage ? '' : ledger.id)"
       />
       <footer>
         <a href="/docs" target="_blank" rel="noopener">API 文档</a>

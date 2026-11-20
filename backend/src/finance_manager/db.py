@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 audit_actor = ContextVar("audit_actor", default=None)
 SCHEMA_V1 = """
 CREATE TABLE ledgers (
@@ -178,7 +178,46 @@ ALTER TABLE shared_accounts ADD COLUMN archived_at TEXT;
 INSERT INTO schema_migrations VALUES(7,strftime('%Y-%m-%dT%H:%M:%SZ','now'));
 PRAGMA user_version=7;
 """
-MIGRATIONS = (SCHEMA_V1, MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5, MIGRATION_6, MIGRATION_7)
+MIGRATION_8 = """
+CREATE TABLE asset_categories (
+ owner_id TEXT NOT NULL REFERENCES users(id), id TEXT NOT NULL,
+ name TEXT NOT NULL COLLATE NOCASE, icon TEXT NOT NULL,
+ PRIMARY KEY(owner_id,id), UNIQUE(owner_id,name)
+);
+CREATE TABLE physical_assets (
+ owner_id TEXT NOT NULL REFERENCES users(id), id TEXT NOT NULL, category_id TEXT NOT NULL,
+ name TEXT NOT NULL, location TEXT NOT NULL, emoji TEXT NOT NULL,
+ unit_cents INTEGER NOT NULL CHECK(unit_cents BETWEEN 0 AND 99999999999999),
+ quantity INTEGER NOT NULL CHECK(quantity BETWEEN 1 AND 1000000),
+ purchase_date TEXT NOT NULL, tags TEXT NOT NULL, note TEXT NOT NULL,
+ status TEXT NOT NULL CHECK(status IN ('holding','archived','disposed')),
+ status_date TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+ revision INTEGER NOT NULL CHECK(revision>=1),
+ PRIMARY KEY(owner_id,id),
+ FOREIGN KEY(owner_id,category_id) REFERENCES asset_categories(owner_id,id),
+ CHECK(unit_cents * quantity <= 99999999999999),
+ CHECK((status='holding' AND status_date IS NULL) OR
+       (status<>'holding' AND status_date IS NOT NULL AND status_date>=purchase_date))
+);
+CREATE INDEX physical_asset_category ON physical_assets(owner_id,category_id);
+CREATE TABLE asset_valuations (
+ owner_id TEXT NOT NULL, asset_id TEXT NOT NULL, id TEXT NOT NULL,
+ date TEXT NOT NULL, amount_cents INTEGER NOT NULL CHECK(amount_cents BETWEEN 0 AND 99999999999999),
+ note TEXT NOT NULL, created_at TEXT NOT NULL,
+ PRIMARY KEY(owner_id,asset_id,id),
+ FOREIGN KEY(owner_id,asset_id) REFERENCES physical_assets(owner_id,id)
+);
+CREATE INDEX asset_valuation_date ON asset_valuations(owner_id,asset_id,date DESC,created_at DESC,id DESC);
+CREATE TABLE asset_audit_events (
+ id INTEGER PRIMARY KEY AUTOINCREMENT, owner_id TEXT NOT NULL REFERENCES users(id),
+ entity_type TEXT NOT NULL CHECK(entity_type IN ('item','category')),
+ entity_id TEXT NOT NULL, action TEXT NOT NULL, detail TEXT NOT NULL, created_at TEXT NOT NULL
+);
+CREATE INDEX asset_audit_entity ON asset_audit_events(owner_id,entity_type,entity_id,id);
+INSERT INTO schema_migrations VALUES(8,strftime('%Y-%m-%dT%H:%M:%SZ','now'));
+PRAGMA user_version=8;
+"""
+MIGRATIONS = (SCHEMA_V1, MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5, MIGRATION_6, MIGRATION_7, MIGRATION_8)
 SCHEMA = "".join(MIGRATIONS)
 
 
