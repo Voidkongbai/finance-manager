@@ -32,11 +32,14 @@ const mobileLinks = [
   ['/calendar', '▦', '日历'],
   ['/record', '+', '记一笔'],
   ['/statistics', '▥', '统计'],
-  ['/assets', '◇', '实物资产'],
   ['/more', '◎', '我的'],
 ] as const
 const mobileRoot = computed(() => {
-  if (['/accounts', '/categories', '/excel', '/security', '/recurring'].includes(route.path))
+  if (
+    ['/accounts', '/assets', '/categories', '/excel', '/security', '/recurring'].includes(
+      route.path,
+    )
+  )
     return '/more'
   return route.path === '/transactions' ? '/' : route.path
 })
@@ -161,10 +164,11 @@ async function exit() {
           type="button"
           v-if="route.path !== '/assets'"
           class="secondary mobile-book"
+          aria-haspopup="dialog"
           :disabled="ledger.writing || ledger.loading || creating"
           @click="pickingBook = true"
         >
-          <span>{{ currentBook()?.name || '选择账本' }}</span><span aria-hidden="true">⌄</span>
+          <span>{{ currentBook()?.name || '选择账本' }}</span>
         </button>
       </header>
       <div class="user-bar" :class="{ 'profile-user-bar': route.path === '/more' }">

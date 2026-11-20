@@ -7,6 +7,7 @@
   --navy: #172d3a;
   --blue: #235fc4;
   --danger: #b43c35;
+  --dropdown-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='m1 1.5 5 5 5-5' fill='none' stroke='%23656a60' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   font-family:
     -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
   color: var(--ink);
@@ -74,6 +75,25 @@ select:focus,
 textarea:focus {
   outline: 2px solid #b9ded8;
   border-color: var(--green);
+}
+select:where(:not([multiple]):is(:not([size]), [size='0'], [size='1'])) {
+  appearance: none;
+  padding-inline-end: 36px;
+  background: white var(--dropdown-chevron) no-repeat right 14px center / 12px 8px;
+  text-overflow: ellipsis;
+}
+select:where(:not([multiple]):is(:not([size]), [size='0'], [size='1'])):disabled {
+  opacity: 0.65;
+}
+@media (forced-colors: active) {
+  select:where(:not([multiple]):is(:not([size]), [size='0'], [size='1'])) {
+    appearance: auto;
+    background-image: none;
+    padding-inline-end: 12px;
+  }
+  select:where(:not([multiple]):is(:not([size]), [size='0'], [size='1'])):disabled {
+    opacity: 1;
+  }
 }
 input::placeholder,
 textarea::placeholder {
@@ -1083,11 +1103,18 @@ main {
 .meter-row b {
   font-variant-numeric: tabular-nums;
 }
+.summary-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin-top: 12px;
+}
 .summary-link {
-  display: inline-block;
   font-weight: 650;
   font-size: 13px;
-  margin-top: 12px;
+}
+.summary-link:hover {
+  text-decoration: underline;
 }
 .summary-period {
   border-left: 1px solid #cbd9ce;
@@ -1243,18 +1270,6 @@ button.entry-row:focus-visible {
 .transaction-editor .form-grid > p {
   margin: 0;
 }
-.transaction-editor select {
-  appearance: none;
-  padding-inline-end: 36px;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='m1 1.5 5 5 5-5' fill='none' stroke='%23656a60' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 14px center;
-  background-size: 12px 8px;
-  text-overflow: ellipsis;
-}
-.transaction-editor select:disabled {
-  opacity: 0.65;
-}
 .transaction-editor .form-footer {
   align-items: center;
   flex-wrap: nowrap;
@@ -1336,13 +1351,6 @@ button.entry-row:focus-visible {
   .transaction-editor .transaction-refund dd {
     margin: 0;
     text-align: right;
-  }
-}
-@media (forced-colors: active) {
-  .transaction-editor select {
-    appearance: auto;
-    background-image: none;
-    padding-inline-end: 12px;
   }
 }
 .transaction-details {
@@ -1748,9 +1756,9 @@ meter[data-color='expense']::-moz-meter-bar {
   .mobile-book {
     display: flex;
     justify-content: space-between;
-    gap: 5px;
+    gap: 10px;
     align-items: center;
-    padding: 6px 9px;
+    padding: 6px 14px 6px 9px;
     min-width: 0;
     min-height: 44px;
     max-width: 50%;
@@ -1762,9 +1770,32 @@ meter[data-color='expense']::-moz-meter-bar {
     white-space: nowrap;
     overflow: hidden;
   }
+  .mobile-book::after {
+    content: '';
+    flex: 0 0 12px;
+    height: 8px;
+    background: var(--dropdown-chevron) no-repeat center / contain;
+  }
+  @media (forced-colors: active) {
+    .mobile-book::after {
+      flex-basis: 7px;
+      height: 7px;
+      margin-inline: 2px 3px;
+      border: solid ButtonText;
+      border-width: 0 2px 2px 0;
+      background: none;
+      transform: translateY(-2px) rotate(45deg);
+    }
+    .mobile-book:disabled {
+      opacity: 1;
+    }
+    .mobile-book:disabled::after {
+      border-color: GrayText;
+    }
+  }
   .mobile-nav {
     display: grid;
-    grid-template-columns: repeat(6, minmax(0, 1fr));
+    grid-template-columns: repeat(5, minmax(0, 1fr));
     gap: 0;
     position: fixed;
     z-index: 5;

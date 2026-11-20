@@ -43,9 +43,14 @@ onMounted(load)
         <strong id="metric-balance" class="hero-number">{{
           money(assetBalance ?? (ledger.globalBalances ? '0.00' : '—'))
         }}</strong>
-        <RouterLink to="/accounts" class="summary-link"
-          >查看资金账户 <span aria-hidden="true">↗</span></RouterLink
-        >
+        <div class="summary-links">
+          <RouterLink to="/accounts" class="summary-link"
+            >查看资金账户 <span aria-hidden="true">↗</span></RouterLink
+          >
+          <RouterLink to="/assets" class="summary-link"
+            >实物资产 <span aria-hidden="true">↗</span></RouterLink
+          >
+        </div>
       </div>
       <div class="summary-period">
         <p class="summary-label">累计收支</p>

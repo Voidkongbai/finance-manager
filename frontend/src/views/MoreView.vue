@@ -4,6 +4,7 @@ import { auth } from '../composables/auth'
 const shortcuts = [
   ['/recurring', '↻', '周期账单', '管理按月扣费项目'],
   ['/accounts', '◈', '资金账户', '查看资产和负债'],
+  ['/assets', '◇', '实物资产', '查看持有物件和日均成本'],
   ['/categories', '▦', '收支分类', '管理记账分类'],
   ['/excel', '⇄', '导入与导出', '预览、导入或下载 Excel'],
   ['/security', '◇', '个人安全', '修改密码'],
