@@ -140,9 +140,7 @@ const nextStatus = computed(() => state.value !== props.item.status)
             maxlength="15"
             pattern="[0-9]+(\.[0-9]{1,2})?"
         /></label>
-        <label class="form-footer"
-          >估值备注<input v-model="valuation.note" maxlength="2000"
-        /></label>
+        <label>估值备注<input v-model="valuation.note" maxlength="2000" /></label>
         <div class="form-footer"><button type="submit">添加估值</button></div>
       </fieldset>
     </form>
