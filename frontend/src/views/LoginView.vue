@@ -19,10 +19,9 @@ async function submit() {
 </script>
 <template>
   <section class="login-screen">
-    <div class="login-card">
+    <div class="panel login-card">
       <div class="brand login-brand"><span class="brand-icon">本</span><span>账与本</span></div>
-      <h1>登录你的账本</h1>
-      <p class="hint">每位用户拥有独立账本，登录后才能查看财务数据。</p>
+      <h1>登录账本</h1>
       <AlertMessage :message="auth.message" />
       <form id="login-form" @submit.prevent="submit">
         <fieldset :disabled="auth.busy">
@@ -46,9 +45,7 @@ async function submit() {
           ><button type="submit">{{ auth.busy ? '正在登录…' : '登录' }}</button>
         </fieldset>
       </form>
-      <p class="hint login-help">
-        没有账号？按 README 在本机终端安全创建。系统不开放注册，也没有默认密码。
-      </p>
+      <p class="hint login-help">账号由管理员在本机创建。</p>
     </div>
   </section>
 </template>

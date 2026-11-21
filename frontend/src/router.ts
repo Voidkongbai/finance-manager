@@ -42,7 +42,7 @@ export const router = createRouter({
     {
       path: '/transactions',
       component: () => import('./views/TransactionsView.vue'),
-      meta: { title: '流水记账' },
+      meta: { title: '流水账单' },
     },
     {
       path: '/accounts',

@@ -43,14 +43,6 @@ onMounted(load)
         <strong id="metric-balance" class="hero-number">{{
           money(assetBalance ?? (ledger.globalBalances ? '0.00' : '—'))
         }}</strong>
-        <div class="summary-links">
-          <RouterLink to="/accounts" class="summary-link"
-            >查看资金账户 <span aria-hidden="true">↗</span></RouterLink
-          >
-          <RouterLink to="/assets" class="summary-link"
-            >实物资产 <span aria-hidden="true">↗</span></RouterLink
-          >
-        </div>
       </div>
       <div class="summary-period">
         <p class="summary-label">累计收支</p>
@@ -72,17 +64,34 @@ onMounted(load)
         </div>
       </div>
     </div>
-    <p class="dashboard-tools">
-      <RouterLink class="quiet-link" to="/recurring">周期账单 ↗</RouterLink>
-    </p>
-    <article class="panel">
-      <div class="panel-heading">
-        <h2>最近流水</h2>
-        <RouterLink class="quiet-link" to="/transactions">全部流水 ↗</RouterLink>
-      </div>
-      <AlertMessage :message="error" />
-      <p v-if="busy && !entries.length" class="hint" role="status">正在读取流水…</p>
-      <EntryList v-if="loaded" :rows="entries" grouped @changed="load" />
-    </article>
+    <div class="dashboard-grid">
+      <nav class="panel dashboard-shortcuts" aria-label="常用入口">
+        <h2>常用入口</h2>
+        <RouterLink to="/accounts"
+          ><span class="entry-icon" aria-hidden="true">▤</span>资金账户<span aria-hidden="true"
+            >›</span
+          ></RouterLink
+        >
+        <RouterLink to="/assets"
+          ><span class="entry-icon" aria-hidden="true">◇</span>实物资产<span aria-hidden="true"
+            >›</span
+          ></RouterLink
+        >
+        <RouterLink to="/recurring"
+          ><span class="entry-icon" aria-hidden="true">↻</span>周期账单<span aria-hidden="true"
+            >›</span
+          ></RouterLink
+        >
+      </nav>
+      <article class="panel dashboard-entries">
+        <div class="panel-heading">
+          <h2>最近流水</h2>
+          <RouterLink class="quiet-link" to="/transactions">全部流水 ↗</RouterLink>
+        </div>
+        <AlertMessage :message="error" />
+        <p v-if="busy && !entries.length" class="hint" role="status">正在读取流水…</p>
+        <EntryList v-if="loaded" :rows="entries" grouped @changed="load" />
+      </article>
+    </div>
   </section>
 </template>

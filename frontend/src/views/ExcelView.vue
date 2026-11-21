@@ -95,17 +95,11 @@ async function download(path: string, name: string) {
 }
 </script>
 <template>
-  <section>
-    <div class="section-heading">
-      <div>
-        <h2>数据，来去有据</h2>
-        <p>仅操作当前账本，先预览校验，再明确确认提交。</p>
-      </div>
-    </div>
+  <section class="excel-layout">
     <AlertMessage :message="error" />
     <article class="panel">
       <h2>模板与导出</h2>
-      <p class="hint">金额、日期及版本号均须为文本。支持.xlsx，最大5 MiB、10000条业务记录。</p>
+      <p class="hint">金额、日期和版本号须为文本。</p>
       <div class="button-row">
         <button
           class="secondary"
@@ -128,8 +122,9 @@ async function download(path: string, name: string) {
     <article class="panel">
       <div class="panel-heading">
         <h2>导入 Excel</h2>
-        <span id="import-stage" class="badge">{{ stage }}</span>
+        <span id="import-stage" class="badge" role="status">{{ stage }}</span>
       </div>
+      <p class="hint">仅导入当前账本。支持 .xlsx，最多 5 MiB、10,000 条业务记录。</p>
       <form id="import-form" @submit.prevent="inspect">
         <label
           >选择工作簿<input

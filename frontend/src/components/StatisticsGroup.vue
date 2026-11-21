@@ -64,14 +64,10 @@ const categoryMax = computed(() =>
         <div v-else class="trend-list">
           <div v-for="row in months" :key="row.month" class="trend-row">
             <strong>{{ row.month }}</strong>
-            <div
-              v-for="series in trendSeries"
-              :key="series.metric"
-              class="meter-row"
-              :data-color="series.color"
-            >
+            <div v-for="series in trendSeries" :key="series.metric" class="meter-row">
               <span>{{ series.label }}</span>
               <meter
+                :data-color="series.color"
                 min="0"
                 max="100"
                 :value="percent(cents(row[series.metric]), monthMax)"
@@ -85,7 +81,7 @@ const categoryMax = computed(() =>
       <article class="panel">
         <div class="panel-heading">
           <h2>分类分布</h2>
-          <div class="switch-group" aria-label="分类统计口径">
+          <div class="switch-group" role="group" aria-label="分类统计口径">
             <button
               type="button"
               :aria-pressed="categoryMode === 'net_expense'"
@@ -135,9 +131,9 @@ const categoryMax = computed(() =>
             <tbody>
               <tr v-for="row in stats.months" :key="row.month">
                 <td>{{ row.month }}</td>
-                <td>{{ row.income }}</td>
-                <td>{{ row.net_expense }}</td>
-                <td>{{ row.net_income }}</td>
+                <td>{{ money(row.income) }}</td>
+                <td>{{ money(row.net_expense) }}</td>
+                <td>{{ money(row.net_income) }}</td>
               </tr>
               <tr v-if="!stats.months.length">
                 <td colspan="4" class="table-empty">所选范围暂无收支记录</td>
@@ -164,8 +160,8 @@ const categoryMax = computed(() =>
                   <span aria-hidden="true">{{ categoryGlyph(row.icon) }}</span> {{ row.name }}
                 </td>
                 <td>{{ row.kind === 'income' ? '收入' : '支出' }}</td>
-                <td>{{ row.income }}</td>
-                <td>{{ row.net_expense }}</td>
+                <td>{{ money(row.income) }}</td>
+                <td>{{ money(row.net_expense) }}</td>
               </tr>
               <tr v-if="!stats.categories.length">
                 <td colspan="4" class="table-empty">所选范围暂无收支记录</td>

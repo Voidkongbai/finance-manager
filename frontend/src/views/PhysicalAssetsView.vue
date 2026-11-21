@@ -179,7 +179,7 @@ onMounted(() => void run(refresh))
     <AlertMessage :message="error" />
     <AlertMessage :message="notice" success />
     <div v-if="!inventory" class="empty-state">
-      <p v-if="busy">正在读取实物资产…</p>
+      <p v-if="busy" role="status">正在读取实物资产…</p>
       <button v-else type="button" @click="run(refresh)">重新加载</button>
     </div>
     <template v-else>
@@ -218,9 +218,7 @@ onMounted(() => void run(refresh))
           </div>
         </div>
         <div class="physical-filters">
-          <label
-            >搜索物件<input v-model="keyword" type="search" placeholder="名称、位置、标签等"
-          /></label>
+          <label>搜索物件<input v-model="keyword" type="search" placeholder="名称等" /></label>
           <label
             >分类<select v-model="category">
               <option value="">全部分类</option>
@@ -245,7 +243,7 @@ onMounted(() => void run(refresh))
             </select></label
           >
         </div>
-        <p v-if="!rows.length" class="physical-empty">
+        <p v-if="!rows.length" class="table-empty">
           {{
             inventory.items.length ? '没有符合条件的物件。' : '还没有物件。新增后即可查看每日分摊。'
           }}
@@ -269,6 +267,12 @@ onMounted(() => void run(refresh))
               <span class="physical-item-cost">
                 <strong>{{ amountText(item.daily_cost) }}/天</strong>
                 <small class="subtext">购入 {{ amountText(item.cost) }}</small>
+                <small class="subtext"
+                  >估值
+                  {{
+                    item.latest_valuation ? amountText(item.latest_valuation.amount) : '待估'
+                  }}</small
+                >
               </span>
             </button>
           </li>
@@ -365,8 +369,12 @@ onMounted(() => void run(refresh))
 }
 .physical-filters {
   display: grid;
-  grid-template-columns: 2fr repeat(3, minmax(0, 1fr));
-  gap: 12px;
+  grid-template-columns: minmax(0, 1.5fr) repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  padding: 10px;
+  background: var(--subtle);
+  border: 1px solid var(--line);
+  border-radius: 9px;
 }
 .physical-rows {
   list-style: none;
@@ -384,11 +392,13 @@ onMounted(() => void run(refresh))
   color: var(--ink);
   background: transparent;
   border: 0;
-  border-radius: 0;
+  border-radius: 6px;
+}
+.physical-rows li + li {
   border-top: 1px solid var(--line);
 }
-.physical-row:hover {
-  background: #f5f5ed;
+.physical-row:enabled:hover {
+  background: var(--tint);
 }
 .physical-item-label,
 .physical-item-cost {
@@ -398,10 +408,6 @@ onMounted(() => void run(refresh))
   text-align: end;
   color: var(--green);
   font-variant-numeric: tabular-nums;
-}
-.physical-empty {
-  margin-top: 18px;
-  color: var(--muted);
 }
 .physical-disclosure summary {
   cursor: pointer;
@@ -420,11 +426,6 @@ onMounted(() => void run(refresh))
 .physical-category-summary dd {
   margin: 0;
   color: var(--muted);
-}
-.physical-assets :deep(dialog) {
-  width: min(600px, calc(100vw - 28px));
-  max-height: calc(100dvh - 28px);
-  overflow-y: auto;
 }
 .physical-assets :deep(.assets-actions) {
   display: flex;

@@ -14,18 +14,34 @@ const route = useRoute(),
   name = ref(''),
   currency = ref('CNY'),
   error = ref(''),
-  creating = ref(false)
-const links = [
-  ['/', '◫', '账本概览'],
-  ['/transactions', '≡', '流水账单'],
-  ['/calendar', '▦', '记账日历'],
-  ['/recurring', '↻', '周期账单'],
-  ['/statistics', '▥', '收支统计'],
-  ['/accounts', '▤', '资金账户'],
-  ['/assets', '◇', '实物资产'],
-  ['/categories', '▦', '收支分类'],
-  ['/excel', '⇄', '导入与导出'],
-  ['/security', '◇', '个人安全'],
+  creating = ref(false),
+  pageTitle = ref<HTMLHeadingElement>()
+const linkGroups = [
+  [
+    '日常记账',
+    [
+      ['/', '◫', '账本概览'],
+      ['/transactions', '≡', '流水账单'],
+      ['/calendar', '▦', '记账日历'],
+      ['/recurring', '↻', '周期账单'],
+    ],
+  ],
+  [
+    '统计与资产',
+    [
+      ['/statistics', '▥', '收支统计'],
+      ['/accounts', '▤', '资金账户'],
+      ['/assets', '◇', '实物资产'],
+    ],
+  ],
+  [
+    '账本管理',
+    [
+      ['/categories', '⊞', '收支分类'],
+      ['/excel', '⇄', '导入与导出'],
+      ['/security', '⌾', '个人安全'],
+    ],
+  ],
 ] as const
 const mobileLinks = [
   ['/', '◫', '账本'],
@@ -103,9 +119,10 @@ async function exit() {
 }
 </script>
 <template>
-  <div v-if="!auth.ready" class="empty-state">正在检查登录状态…</div>
+  <div v-if="!auth.ready" class="empty-state" role="status">正在检查登录状态…</div>
   <RouterView v-else-if="!auth.user" />
   <div v-else class="shell">
+    <a href="#page-title" class="skip-link" @click.prevent="pageTitle?.focus()">跳到主内容</a>
     <aside class="sidebar">
       <RouterLink class="brand" to="/"
         ><span class="brand-icon">本</span><span>账与本</span></RouterLink
@@ -114,30 +131,47 @@ async function exit() {
         ><span aria-hidden="true">＋</span> 记一笔</RouterLink
       >
       <nav aria-label="主导航">
-        <RouterLink
-          v-for="[path, icon, title] in links"
-          :key="path"
-          :to="path"
-          class="nav-button"
-          :class="{ active: route.path === path }"
-          ><span aria-hidden="true">{{ icon }}</span
-          >{{ title }}</RouterLink
-        >
+        <div v-for="[label, links] in linkGroups" :key="label" class="nav-group">
+          <p class="nav-label">{{ label }}</p>
+          <RouterLink
+            v-for="[path, icon, title] in links"
+            :key="path"
+            :to="path"
+            class="nav-button"
+          >
+            <span aria-hidden="true">{{ icon }}</span>{{ title }}
+          </RouterLink>
+        </div>
       </nav>
       <div class="sidebar-note">
         <RouterLink to="/more" class="nav-button"
           ><span class="profile-initial" aria-hidden="true">{{
             auth.user.username.slice(0, 1).toUpperCase()
           }}</span>
-          我的</RouterLink
+          <span class="sidebar-user"
+            ><strong :id="route.path === '/more' ? undefined : 'current-user'">{{
+              auth.user.username
+            }}</strong
+            ><small>我的</small></span
+          ></RouterLink
         >
+        <button
+          v-if="route.path !== '/more'"
+          id="logout-button"
+          class="text-button sidebar-signout"
+          type="button"
+          :disabled="auth.busy || ledger.writing || creating"
+          @click="exit"
+        >
+          {{ auth.busy ? '正在退出…' : '退出登录' }}
+        </button>
       </div>
     </aside>
     <main>
       <header class="topbar">
         <div>
           <RouterLink class="mobile-brand" to="/">账与本</RouterLink>
-          <h1>{{ route.meta.title }}</h1>
+          <h1 id="page-title" ref="pageTitle" tabindex="-1">{{ route.meta.title }}</h1>
         </div>
         <div v-if="route.path !== '/assets'" class="book-switch">
           <label for="ledger-select">当前账本</label
@@ -165,40 +199,28 @@ async function exit() {
           v-if="route.path !== '/assets'"
           class="secondary mobile-book"
           aria-haspopup="dialog"
+          :aria-label="currentBook() ? '切换账本 · ' + currentBook()?.name : '选择账本'"
           :disabled="ledger.writing || ledger.loading || creating"
           @click="pickingBook = true"
         >
           <span>{{ currentBook()?.name || '选择账本' }}</span>
         </button>
       </header>
-      <div class="user-bar" :class="{ 'profile-user-bar': route.path === '/more' }">
-        <span
-          >已登录：<strong id="current-user">{{ auth.user.username }}</strong></span
-        >
-        <div>
-          <RouterLink to="/security" class="text-button">修改密码</RouterLink
-          ><button
-            id="logout-button"
-            class="secondary"
-            :disabled="auth.busy || ledger.writing || creating"
-            @click="exit"
-          >
-            退出登录
-          </button>
-        </div>
-      </div>
+
       <AlertMessage :message="error" />
       <div v-if="ledger.loading && !accountPage" class="hint" role="status">正在加载当前账本…</div>
       <section v-if="!ledger.loading && !ledger.id && !accountPage" class="empty-state">
-        <span class="empty-symbol">＋</span>
         <h2>从第一本账开始</h2>
-        <p>创建账本，再添加账户与分类。不会自动写入示例交易。</p>
+        <p>创建账本后，可添加账户、分类和流水。</p>
         <button @click="newBook = true">创建账本</button>
       </section>
-      <RouterView
-        v-else-if="ledger.id || accountPage"
-        :key="auth.user.id + ':' + (accountPage ? '' : ledger.id)"
-      />
+      <RouterView v-else-if="ledger.id || accountPage" v-slot="{ Component }">
+        <component
+          :is="Component"
+          :key="auth.user.id + ':' + (accountPage ? '' : ledger.id)"
+          @sign-out="exit"
+        />
+      </RouterView>
       <footer>
         <a href="/docs" target="_blank" rel="noopener">API 文档</a>
       </footer>

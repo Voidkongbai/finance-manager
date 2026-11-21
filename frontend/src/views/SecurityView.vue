@@ -34,14 +34,9 @@ async function submit() {
 </script>
 <template>
   <section>
-    <div class="section-heading">
-      <div>
-        <h2>个人安全</h2>
-        <p>当前账号：{{ auth.user?.username }}。每次修改密码后，所有会话都会失效。</p>
-      </div>
-    </div>
-    <article class="panel">
+    <article class="panel security-panel">
       <h2>修改密码</h2>
+      <p class="hint">当前账号 {{ auth.user?.username }}。修改密码后，所有会话都会退出。</p>
       <AlertMessage :message="error" />
       <form id="password-form" @submit.prevent="submit">
         <fieldset class="form-grid" :disabled="busy">

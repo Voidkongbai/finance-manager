@@ -70,14 +70,16 @@ onMounted(() => load())
 </script>
 <template>
   <section>
-    <article class="panel">
+    <article class="panel transaction-register" :aria-busy="loading">
       <div class="panel-heading">
         <h2>流水明细</h2>
-        <span id="tx-total" class="hint">{{ loading ? '正在加载…' : '共 ' + total + ' 笔' }}</span>
+        <span id="tx-total" class="hint" role="status">{{
+          loading ? '正在加载…' : '共 ' + total + ' 笔'
+        }}</span>
         <RouterLink to="/record" class="button-link">记一笔</RouterLink>
       </div>
       <AlertMessage :message="error" />
-      <form id="tx-filter" class="filters" @submit.prevent="load(true)">
+      <form id="tx-filter" class="filters" aria-label="筛选流水" @submit.prevent="load(true)">
         <label>开始日<input v-model="filters.start_date" name="start_date" type="date" /></label
         ><label>结束日<input v-model="filters.end_date" name="end_date" type="date" /></label
         ><label
@@ -94,10 +96,13 @@ onMounted(() => load())
             <option value="void">已作废</option>
             <option value="all">全部状态</option>
           </select></label
-        ><button class="secondary" :disabled="loading">筛选</button
-        ><button type="button" class="text-button" @click="reset">重置</button>
+        >
+        <div class="filter-actions">
+          <button type="submit" class="secondary" :disabled="loading">筛选</button>
+          <button type="button" class="text-button" :disabled="loading" @click="reset">重置</button>
+        </div>
       </form>
-      <EntryList :rows="rows" grouped @changed="reload" />
+      <EntryList v-if="!loading || rows.length" :rows="rows" detailed grouped @changed="reload" />
       <div class="pagination">
         <button class="secondary" :disabled="loading || offset === 0" @click="page(-20)">
           上一页</button

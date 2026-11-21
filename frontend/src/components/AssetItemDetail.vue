@@ -140,7 +140,7 @@ const nextStatus = computed(() => state.value !== props.item.status)
             maxlength="15"
             pattern="[0-9]+(\.[0-9]{1,2})?"
         /></label>
-        <label>估值备注<input v-model="valuation.note" maxlength="2000" /></label>
+        <label class="wide">估值备注<input v-model="valuation.note" maxlength="2000" /></label>
         <div class="form-footer"><button type="submit">添加估值</button></div>
       </fieldset>
     </form>
@@ -170,7 +170,7 @@ const nextStatus = computed(() => state.value !== props.item.status)
 .asset-detail-cost {
   display: grid;
   gap: 4px;
-  background: #edf1e7;
+  background: var(--tint);
   color: var(--green);
   border-radius: 12px;
   padding: 16px;
@@ -178,6 +178,7 @@ const nextStatus = computed(() => state.value !== props.item.status)
 }
 .asset-detail-cost strong {
   font-size: 27px;
+  font-variant-numeric: tabular-nums;
 }
 .asset-detail-facts {
   display: grid;
@@ -217,6 +218,9 @@ const nextStatus = computed(() => state.value !== props.item.status)
 .asset-detail-section summary {
   cursor: pointer;
   font-weight: 650;
+}
+.asset-detail-section[open] summary {
+  margin-bottom: 12px;
 }
 .asset-detail-section summary span {
   color: var(--muted);

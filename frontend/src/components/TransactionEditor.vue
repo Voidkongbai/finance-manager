@@ -254,7 +254,9 @@ async function save(action: Parameters<typeof mutate>[0]) {
               >备注（选填）<input v-model="memo" name="memo" maxlength="1000"
             /></label>
             <div class="form-footer wide">
-              <button type="button" class="secondary" @click="changeMode('void')">作废流水</button>
+              <button type="button" class="text-button danger-text" @click="changeMode('void')">
+                作废流水
+              </button>
               <button type="submit">保存修改</button>
             </div>
           </fieldset>

@@ -285,7 +285,7 @@ async function confirm() {
     <AlertMessage :message="error" />
     <AlertMessage :message="notice" success />
     <p v-if="loading" class="hint" role="status">正在读取周期账单…</p>
-    <p v-else-if="!bills.length && !error" class="panel hint">本账本还没有周期账单。</p>
+    <p v-else-if="!bills.length && !error" class="empty-state">本账本还没有周期账单。</p>
     <article v-for="{ bill, entries } in plans" :key="bill.id" class="panel recurring-bill">
       <div class="recurring-line">
         <span class="entry-icon" aria-hidden="true">{{
@@ -310,7 +310,7 @@ async function confirm() {
         <li v-for="entry in entries" :key="entry.due_date" class="recurring-entry">
           <div>
             <time :datetime="entry.due_date">{{ entry.due_date }}</time>
-            <span class="subtext">{{ labels[entry.status] }}</span>
+            <span class="badge" :data-status="entry.status">{{ labels[entry.status] }}</span>
             <span v-if="entry.paid_date" class="subtext">实扣 {{ entry.paid_date }}</span>
           </div>
           <div class="recurring-amount">

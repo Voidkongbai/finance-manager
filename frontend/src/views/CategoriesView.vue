@@ -70,12 +70,6 @@ async function saveIcon() {
 </script>
 <template>
   <section>
-    <div class="section-heading">
-      <div>
-        <h2>让每一笔有归属</h2>
-        <p>收入与支出独立分类，退款沿用原支出分类。</p>
-      </div>
-    </div>
     <AlertMessage :message="error" /><AlertMessage :message="notice" success />
     <div class="two-columns">
       <article v-for="type in ['income', 'expense'] as const" :key="type" class="panel">
@@ -96,7 +90,7 @@ async function saveIcon() {
             </button>
           </li>
         </ul>
-        <p v-if="!ledger.categories.some((c) => c.kind === type)" class="hint">暂无分类</p>
+        <p v-if="!ledger.categories.some((c) => c.kind === type)" class="table-empty">暂无分类</p>
       </article>
     </div>
     <article class="panel">

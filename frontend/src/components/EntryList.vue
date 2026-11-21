@@ -6,7 +6,7 @@ import { money } from '../utils/finance'
 import { categoryGlyph } from '../utils/category-icons'
 import TransactionEditor from './TransactionEditor.vue'
 
-const props = defineProps<{ rows: Transaction[]; grouped?: boolean }>()
+const props = defineProps<{ rows: Transaction[]; grouped?: boolean; detailed?: boolean }>()
 defineEmits<{ changed: [] }>()
 const selected = ref('')
 let trigger: HTMLButtonElement | undefined
@@ -53,7 +53,10 @@ function accountLabel(row: Transaction) {
 </script>
 
 <template>
-  <div class="entry-list" id="transaction-rows">
+  <div class="entry-list" :class="{ 'entry-register': detailed }" id="transaction-rows">
+    <div v-if="detailed && rows.length" class="entry-columns" aria-hidden="true">
+      <span>分类</span><span>账户</span><span>备注</span><span>金额</span>
+    </div>
     <section v-for="[date, entries] in groups" :key="date" class="entry-group">
       <h3 v-if="date" class="entry-date">
         <time :datetime="date">{{ date }}</time>
@@ -76,12 +79,12 @@ function accountLabel(row: Transaction) {
               <strong>{{
                 row.category_id ? categoryName(row.category_id) : kindLabel(row)
               }}</strong>
-              <span class="subtext"
-                >{{ accountLabel(row) }}<template v-if="row.memo"> · {{ row.memo }}</template></span
-              >
-              <span v-if="row.status === 'void'" class="subtext"
-                >已作废 · {{ row.void_reason }}</span
-              >
+              <span v-if="row.status === 'void'" class="entry-status">已作废</span>
+            </span>
+            <span class="entry-account subtext">{{ accountLabel(row) }}</span>
+            <span v-if="row.memo || row.void_reason" class="entry-memo subtext">
+              {{ row.memo }}<template v-if="row.memo && row.void_reason"> · </template
+              >{{ row.void_reason }}
             </span>
             <span class="entry-amount">
               <strong :data-kind="amountKind(row)"

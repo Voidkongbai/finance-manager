@@ -69,28 +69,30 @@ async function submit() {
             </div>
           </div>
         </div>
-        <article v-for="section in group.sections" :key="section.name" class="panel">
-          <h2>{{ section.name }}</h2>
-          <ul class="asset-list">
-            <li v-for="account in section.rows" :key="account.id" class="account-card">
-              <span class="entry-icon" aria-hidden="true">{{
-                account.type === 'cash' ? '◉' : '▤'
-              }}</span>
-              <div>
-                <h3>{{ group.labels.get(account.id) }}</h3>
-                <span class="subtext"
-                  >{{ accountNames[account.type] }} · 开户余额
-                  {{ money(account.opening_balance) }}</span
-                >
-              </div>
-              <strong :class="{ 'expense-text': cents(account.balance) < 0n }">{{
-                money(account.balance)
-              }}</strong>
-            </li>
-          </ul>
-        </article>
+        <div class="two-columns">
+          <article v-for="section in group.sections" :key="section.name" class="panel">
+            <h2>{{ section.name }}</h2>
+            <ul class="asset-list">
+              <li v-for="account in section.rows" :key="account.id" class="account-card">
+                <span class="entry-icon" aria-hidden="true">{{
+                  account.type === 'cash' ? '◉' : '▤'
+                }}</span>
+                <div>
+                  <h3>{{ group.labels.get(account.id) }}</h3>
+                  <span class="subtext"
+                    >{{ accountNames[account.type] }} · 开户余额
+                    {{ money(account.opening_balance) }}</span
+                  >
+                </div>
+                <strong :class="{ 'expense-text': cents(account.balance) < 0n }">{{
+                  money(account.balance)
+                }}</strong>
+              </li>
+            </ul>
+          </article>
+        </div>
       </section>
-      <p v-if="ledger.globalBalances && !currencies.length" class="hint">暂无资金账户。</p>
+      <p v-if="ledger.globalBalances && !currencies.length" class="empty-state">暂无资金账户。</p>
     </div>
     <article class="panel">
       <h2>添加资金账户 · {{ currentBook()?.currency }}</h2>

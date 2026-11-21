@@ -89,7 +89,7 @@ async function submit(event: Event) {
 <template>
   <article class="panel" id="record-panel" :class="{ 'quick-record-panel': quick }">
     <div class="panel-heading">
-      <h2>记一笔</h2>
+      <h2>{{ quick ? '交易详情' : '记一笔' }}</h2>
       <RouterLink v-if="quick" to="/transactions" class="quiet-link">
         查看流水 <span aria-hidden="true">↗</span>
       </RouterLink>
