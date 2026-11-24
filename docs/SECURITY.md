@@ -15,7 +15,7 @@
 
 ## 会话和请求边界
 
-- 会话绝对有效期8小时，登录重新生成标识，最多保留同用户10个会话；清理过期会话。
+- 每次成功登录签发新会话并撤销该浏览器提交的旧会话，服务端有效期和会话 Cookie 的 Max-Age 均为 72 小时（259200 秒）。刷新和普通请求不续期，已有会话沿用各自的原到期时间。最多保留同用户10个会话，并清理过期会话。
 - HttpOnly、Path=/、SameSite=Strict，不设置Domain。HTTPS配置用Secure及`__Host-`前缀；只有配置为本地回环HTTP的开发模式允许非Secure。
 - `/api/auth/csrf` 颁发10分钟HttpOnly预登录挑战及对应CSRF。登录也须可信Origin和挑战绑定令牌，不能跨站把用户登录成攻击者账号。
 - 登录后CSRF为由当前随机会话域分离HMAC派生的令牌；JS仅在内存保留CSRF。所有写请求须携带`X-CSRF-Token`且Origin精确匹配配置；跨站Fetch Metadata拒绝，未配置CORS开放。

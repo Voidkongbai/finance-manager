@@ -5,8 +5,8 @@
 ## 登录会话
 
 1. `GET /api/auth/csrf`：设置HttpOnly预登录Cookie，JSON返回csrf_token。
-2. `POST /api/auth/login`：JSON `{username,password}`，携带同一个Cookie、`Origin: 配置的APP_ORIGIN`及`X-CSRF-Token: 预登录csrf_token`。成功仅通过HttpOnly Cookie颁发会话，JSON为user及会话绑定csrf_token，不返回会话Cookie值。
-3. `GET /api/auth/session`：登录后获取当前user和CSRF，支持页面刷新，不延长绝对8小时有效期。
+2. `POST /api/auth/login`：JSON `{username,password}`，携带同一个Cookie、`Origin: 配置的APP_ORIGIN`及`X-CSRF-Token: 预登录csrf_token`。每次成功登录都通过 HttpOnly Cookie 签发新的 72 小时会话，并撤销请求中携带的旧会话。JSON 为 `user`（含 Unix 秒级到期时间 `expires_at`）及会话绑定的 `csrf_token`，不返回会话 Cookie 值。
+3. `GET /api/auth/session`：登录后获取当前 `user` 和 CSRF，供页面刷新时恢复身份。刷新和普通请求均不延长会话有效期。
 4. `POST /api/auth/logout`：同源+CSRF，撤销当前会话。
 5. `POST /api/auth/password`：同源+CSRF，JSON `{old_password,new_password}`；成功撤销所有会话，必须重新登录。
 

@@ -17,7 +17,7 @@ from pydantic import Field, SecretStr
 from . import db
 from .models import Input
 
-SESSION_SECONDS = 8 * 60 * 60
+SESSION_SECONDS = 72 * 60 * 60
 CHALLENGE_SECONDS = 600
 RATE_WINDOW = 900
 # 64 MiB、3 passes、单 lane；哈希并发限制为2，避免线程池放大内存。
@@ -237,13 +237,15 @@ def login(path, request, config, data):
         if HASHER.check_needs_rehash(fresh['password_hash']):
             c.execute('UPDATE users SET password_hash=? WHERE id=?', (hash_password(data.password.get_secret_value()), row['id']))
         old = request.cookies.get(config.cookie, '')
-        c.execute('DELETE FROM auth_sessions WHERE token_hash=? OR expires_at<=?', (digest(old), now))
+        issued_at = timestamp()
+        expires_at = issued_at + SESSION_SECONDS
+        c.execute('DELETE FROM auth_sessions WHERE token_hash=? OR expires_at<=?', (digest(old), issued_at))
         c.execute('DELETE FROM login_challenges WHERE token_hash=?', (digest(challenge_token),))
         c.execute('DELETE FROM login_attempts WHERE username_key=? AND ip=?', (name_key, ip))
         c.execute('DELETE FROM auth_sessions WHERE token_hash IN (SELECT token_hash FROM auth_sessions WHERE user_id=? ORDER BY created_at DESC LIMIT -1 OFFSET 9)', (row['id'],))
-        c.execute('INSERT INTO auth_sessions VALUES(?,?,?,?,?)', (digest(token), row['id'], row['credential_version'], now, now + SESSION_SECONDS))
+        c.execute('INSERT INTO auth_sessions VALUES(?,?,?,?,?)', (digest(token), row['id'], row['credential_version'], issued_at, expires_at))
         event(c, row['id'], 'login.success')
-    return token, {'id': row['id'], 'username': row['username'], 'expires_at': now + SESSION_SECONDS}
+    return token, {'id': row['id'], 'username': row['username'], 'expires_at': expires_at}
 
 
 def change_password(path, user, data):

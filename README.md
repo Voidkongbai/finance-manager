@@ -62,9 +62,9 @@ cd /Users/void/Documents/Project/finance-manager
 - [界面与业务口径](docs/UI.md) / [Excel格式](docs/EXCEL.md)
 - [安全、配置与官方依据](docs/SECURITY.md) / [API协议](docs/API.md)
 - [迁移、离线用户管理与恢复](docs/OPERATIONS.md)
-- [当前统一验收](docs/AUTH_VALIDATION.md) / [主管独立复核](docs/INDEPENDENT_REVIEW.md) / [目录与Git开发记录](docs/DEVELOPMENT.md)
+- [0.2 历史验收](docs/AUTH_VALIDATION.md) / [主管独立复核](docs/INDEPENDENT_REVIEW.md) / [目录与Git开发记录](docs/DEVELOPMENT.md)
 
-会话为8小时、HttpOnly、SameSite=Strict Cookie，生产必须HTTPS/Secure；所有写入还需会话绑定CSRF和可信Origin。登录有数据库持久限流。退出、改密、重设及禁用撤销会话；改密需验证旧密码。API财务和认证响应no-store，不在URL/浏览器存储放认证秘密。没有邮件找回、第三方登录、2FA或账本分享。
+每次成功登录签发 72 小时会话，刷新页面和普通请求不续期。会话 Cookie 使用 HttpOnly、SameSite=Strict，生产必须HTTPS/Secure；所有写入还需会话绑定CSRF和可信Origin。登录有数据库持久限流。退出、改密、重设及禁用撤销会话；改密需验证旧密码。API财务和认证响应no-store，不在URL/浏览器存储放认证秘密。没有邮件找回、第三方登录、2FA或账本分享。
 
 旧v1数据库迁移至v2前用SQLite backup API保全。原无归属账本不可被首位访客接管，需离线 `unclaimed-ledgers`、`claim-ledger 账本ID 用户名` 明确分配。恢复备份不会复活旧会话。
 
@@ -74,7 +74,7 @@ cd /Users/void/Documents/Project/finance-manager
 ./scripts/test.sh
 ```
 
-当前实际通过 **81项后端测试**（保留原69项并改为真实合成账号登录）、**9项前端测试**、TypeScript检查、Vue构建；真实浏览器已验证登录/刷新/改密/退出、A/B用户隔离、记账/退款/还款/转账/作废、Excel往返及网络重试；Vite代理和独立wheel也通过实际HTTP验证。报告见 `artifacts/reports/auth/`。本次没有执行Docker命令或远程部署，历史仅后端容器证据不代表当前版本。
+2026-11-17 的 0.2 统一验收通过 **81项后端测试**（保留原69项并改为真实合成账号登录）、**9项前端测试**、TypeScript检查、Vue构建；真实浏览器已验证登录/刷新/改密/退出、A/B用户隔离、记账/退款/还款/转账/作废、Excel往返及网络重试；Vite代理和独立wheel也通过实际HTTP验证。报告见 `artifacts/reports/auth/`。本次没有执行Docker命令或远程部署，历史仅后端容器证据不代表当前版本。
 
 本地Git已建立，包含进行中真实快照和分阶段提交，无远程、无推送。日常用 `git status`、`git diff`、`git log --oneline`；最终提交见仓库最新验收提交。Git保存代码，不保存财务数据库、密码、会话或备份。
 

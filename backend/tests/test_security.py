@@ -53,7 +53,7 @@ def test_login_generic_errors_persistent_limiter_and_expiry(tmp_path,monkeypatch
 
 
 @pytest.mark.parametrize('secure',[False,True])
-def test_cookie_flags_rotation_hash_storage_expiry_logout(tmp_path,secure,monkeypatch):
+def test_cookie_flags_rotation_hash_storage_logout(tmp_path,secure):
     path=tmp_path/'sessions.db'
     with new_client(path,secure) as c:
         password=secrets.token_urlsafe(24);security.create_user(str(path),'session-user',password)
@@ -65,7 +65,7 @@ def test_cookie_flags_rotation_hash_storage_expiry_logout(tmp_path,secure,monkey
         assert bool(attrs['httponly'])
         assert bool(attrs['secure'])==secure
         assert attrs['samesite'].lower()=='strict' and attrs['path']=='/' and not attrs['domain']
-        assert attrs['max-age']=='28800'
+        assert attrs['max-age']=='259200'
         old=c.cookies.get(name)
         second=sign_in(c,'session-user',password);new=c.cookies.get(name)
         if old==new:pytest.fail('登录必须轮换会话')
@@ -82,11 +82,47 @@ def test_cookie_flags_rotation_hash_storage_expiry_logout(tmp_path,secure,monkey
         assert c.post('/api/auth/logout').status_code==200
         c.cookies.set(name,new,domain='localhost.local',path='/')
         assert c.get('/api/ledgers').status_code==401
-        sign_in(c,'session-user',password)
-        now=security.timestamp();monkeypatch.setattr(security,'timestamp',lambda:now+security.SESSION_SECONDS+1)
-        assert c.get('/api/ledgers').status_code==401
-        c.get('/api/auth/csrf')
-        with db.reading(str(path)) as connection:assert connection.execute('SELECT COUNT(*) FROM auth_sessions').fetchone()[0]==0
+
+
+def test_session_expires_72_hours_after_each_login_without_refreshing(tmp_path, monkeypatch):
+    path = tmp_path / 'session-expiry.db'
+    first_login_at = 1_800_000_000
+    now = first_login_at
+    monkeypatch.setattr(security, 'timestamp', lambda: now)
+
+    with new_client(path, secure=True) as client:
+        password = secrets.token_urlsafe(24)
+        security.create_user(str(path), 'session-user', password)
+        cookie_name = '__Host-fm_session'
+
+        first = sign_in(client, 'session-user', password)
+        assert first.json()['user']['expires_at'] == first_login_at + 259_200
+        first_cookie = client.cookies[cookie_name]
+
+        now = second_login_at = first_login_at + 86_400
+        second = sign_in(client, 'session-user', password)
+        expires_at = second_login_at + 259_200
+        assert second.json()['user']['expires_at'] == expires_at
+        cookies = SimpleCookie()
+        for header in second.headers.get_list('set-cookie'):
+            cookies.load(header)
+        assert cookies[cookie_name]['max-age'] == '259200'
+        assert client.get('/api/auth/session', headers={'Cookie': f'{cookie_name}={first_cookie}'}).status_code == 401
+
+        now = expires_at - 1
+        refreshed = client.get('/api/auth/session')
+        assert refreshed.status_code == 200
+        assert refreshed.json()['user']['expires_at'] == expires_at
+        ledger_list = client.get('/api/ledgers')
+        assert ledger_list.status_code == 200
+        if 'set-cookie' in refreshed.headers or 'set-cookie' in ledger_list.headers:
+            pytest.fail('刷新和普通请求不得重新设置会话 Cookie')
+
+        now = expires_at
+        assert client.get('/api/auth/session').status_code == 401
+        client.get('/api/auth/csrf')
+        with db.reading(str(path)) as connection:
+            assert connection.execute('SELECT COUNT(*) FROM auth_sessions').fetchone()[0] == 0
 
 
 def test_csrf_login_session_origin_host_forwarded_and_cache(client,book):
