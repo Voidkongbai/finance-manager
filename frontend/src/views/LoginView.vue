@@ -27,7 +27,7 @@ async function submit() {
         <fieldset :disabled="auth.busy">
           <label
             >用户名<input
-              v-model="username"
+              v-model.trim="username"
               name="username"
               required
               maxlength="64"

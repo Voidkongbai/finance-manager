@@ -9,6 +9,7 @@ import {
   accountName,
   bookRequest,
   categoryById,
+  categoryName,
   currentBook,
   ledger,
   mutate,
@@ -102,6 +103,15 @@ async function load() {
 
 function setMonth(candidate: string) {
   if (validDateKey(candidate + '-01')) month.value = candidate
+}
+
+function chooseMonthInput(event: Event) {
+  const input = event.target as HTMLInputElement
+  if (input.value && validDateKey(input.value + '-01')) {
+    month.value = input.value
+  } else {
+    input.value = month.value
+  }
 }
 
 function shiftMonth(delta: number) {
@@ -203,7 +213,8 @@ async function toggle(bill: RecurringBill) {
 }
 
 function openPayment(bill: RecurringBill) {
-  paidDate.value = bill.due_date && bill.due_date < today ? bill.due_date : today
+  const currentDay = dateKey()
+  paidDate.value = bill.due_date && bill.due_date < currentDay ? bill.due_date : currentDay
   paidAmount.value = bill.amount
   payError.value = ''
   paying.value = bill
@@ -255,7 +266,7 @@ async function confirm() {
               type="month"
               :value="month"
               :disabled="ledger.writing"
-              @change="setMonth(($event.target as HTMLInputElement).value)"
+              @change="chooseMonthInput"
             />
           </label>
           <button
@@ -286,64 +297,80 @@ async function confirm() {
     <AlertMessage :message="notice" success />
     <p v-if="loading" class="hint" role="status">正在读取周期账单…</p>
     <p v-else-if="!bills.length && !error" class="empty-state">本账本还没有周期账单。</p>
-    <article v-for="{ bill, entries } in plans" :key="bill.id" class="panel recurring-bill">
-      <div class="recurring-line">
-        <span class="entry-icon" aria-hidden="true">{{
-          categoryGlyph(categoryById(bill.category_id)?.icon)
-        }}</span>
-        <div>
-          <h2>{{ bill.name }}</h2>
-          <p class="hint">
-            {{ accountName(bill.account_id) }} · {{ categoryById(bill.category_id)?.name }}
-          </p>
-          <p class="hint">
-            {{
-              bill.interval_count === 1
-                ? frequencies[bill.interval_unit]
-                : '每 ' + bill.interval_count + ' ' + units[bill.interval_unit]
-            }}
-            · 首期 {{ bill.first_due_date }}<span v-if="!bill.active"> · 已暂停</span>
-          </p>
-        </div>
-      </div>
-      <ul v-if="entries.length" class="recurring-entries" aria-label="本月扣款期次">
-        <li v-for="entry in entries" :key="entry.due_date" class="recurring-entry">
+    <div v-else-if="plans.length" class="recurring-grid">
+      <article v-for="{ bill, entries } in plans" :key="bill.id" class="panel recurring-bill">
+        <div class="recurring-line">
+          <span class="entry-icon" aria-hidden="true">{{
+            categoryGlyph(categoryById(bill.category_id)?.icon)
+          }}</span>
           <div>
-            <time :datetime="entry.due_date">{{ entry.due_date }}</time>
-            <span class="badge" :data-status="entry.status">{{ labels[entry.status] }}</span>
-            <span v-if="entry.paid_date" class="subtext">实扣 {{ entry.paid_date }}</span>
+            <h2>{{ bill.name }}</h2>
+            <p class="hint">
+              {{ accountName(bill.account_id) }} · {{ categoryName(bill.category_id) }}
+            </p>
+            <p class="hint">
+              {{
+                bill.interval_count === 1
+                  ? frequencies[bill.interval_unit]
+                  : '每 ' + bill.interval_count + ' ' + units[bill.interval_unit]
+              }}
+              · 首期 {{ bill.first_due_date }}<span v-if="!bill.active"> · 已暂停</span>
+            </p>
           </div>
-          <div class="recurring-amount">
-            <strong>{{ money(entry.paid_amount ?? entry.amount) }} {{ currency }}</strong>
-            <button
-              v-if="bill.active && (entry.status === 'pending' || entry.status === 'void')"
-              type="button"
-              :aria-label="(entry.status === 'void' ? '重新入账 ' : '确认入账 ') + entry.due_date"
-              :disabled="ledger.writing"
-              @click="openPayment(entry)"
-            >
-              {{ entry.status === 'void' ? '重新入账' : '确认入账' }}
-            </button>
-          </div>
-        </li>
-      </ul>
-      <p v-else class="hint">
-        {{ labels[bill.status] }} · 每期 {{ money(bill.amount) }} {{ currency }}
-      </p>
-      <div class="recurring-actions">
-        <button
-          type="button"
-          class="text-button"
-          :disabled="ledger.writing"
-          @click="openEditor(bill)"
-        >
-          编辑
-        </button>
-        <button type="button" class="text-button" :disabled="ledger.writing" @click="toggle(bill)">
-          {{ bill.active ? '暂停' : '恢复' }}
-        </button>
-      </div>
-    </article>
+        </div>
+        <ul v-if="entries.length" class="recurring-entries" aria-label="本月扣款期次">
+          <li v-for="entry in entries" :key="entry.due_date" class="recurring-entry">
+            <div>
+              <time :datetime="entry.due_date">{{ entry.due_date }}</time>
+              <span class="badge" :data-status="entry.status">{{ labels[entry.status] }}</span>
+              <span v-if="entry.status === 'paid' && entry.paid_date" class="subtext"
+                >实扣 {{ entry.paid_date }}</span
+              >
+            </div>
+            <div class="recurring-amount">
+              <strong
+                >{{
+                  money(
+                    entry.status === 'paid' && entry.paid_amount ? entry.paid_amount : entry.amount,
+                  )
+                }}
+                {{ currency }}</strong
+              >
+              <button
+                v-if="bill.active && (entry.status === 'pending' || entry.status === 'void')"
+                type="button"
+                :aria-label="(entry.status === 'void' ? '重新入账 ' : '确认入账 ') + entry.due_date"
+                :disabled="ledger.writing"
+                @click="openPayment(entry)"
+              >
+                {{ entry.status === 'void' ? '重新入账' : '确认入账' }}
+              </button>
+            </div>
+          </li>
+        </ul>
+        <p v-else class="hint">
+          {{ labels[bill.status] }} · 每期 {{ money(bill.amount) }} {{ currency }}
+        </p>
+        <div class="recurring-actions">
+          <button
+            type="button"
+            class="text-button"
+            :disabled="ledger.writing"
+            @click="openEditor(bill)"
+          >
+            编辑
+          </button>
+          <button
+            type="button"
+            class="text-button"
+            :disabled="ledger.writing"
+            @click="toggle(bill)"
+          >
+            {{ bill.active ? '暂停' : '恢复' }}
+          </button>
+        </div>
+      </article>
+    </div>
 
     <ModalPanel
       :open="editorOpen"
@@ -450,7 +477,12 @@ async function confirm() {
             计划扣款 {{ paying?.due_date }} · {{ accountName(paying?.account_id ?? null) }}
           </p>
           <label
-            >实扣日期<input v-model="paidDate" name="paid_date" type="date" :max="today" required
+            >实扣日期<input
+              v-model="paidDate"
+              name="paid_date"
+              type="date"
+              :max="dateKey()"
+              required
           /></label>
           <label
             >实扣金额<input

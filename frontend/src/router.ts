@@ -72,3 +72,6 @@ router.beforeEach(async (to, from) => {
   if (!auth.user && to.path !== '/login') return '/login'
   if (auth.user && to.path === '/login') return '/'
 })
+router.afterEach((to) => {
+  document.title = to.meta.title ? `${String(to.meta.title)} · 账与本` : '账与本 · 财务管理'
+})

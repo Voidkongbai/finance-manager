@@ -130,7 +130,8 @@ def create(c, ledger_id, data, export_key=None, archive_status=None):
     if old:
         if (any(old[key] != value for key, value in values.items())
                 or (export_key and (not shared or old["shared_account_id"] != shared["id"]))
-                or (archive_status == "archived" and not old["archived_at"])):
+                or (archive_status == "archived" and not old["archived_at"])
+                or (archive_status == "active" and old["archived_at"])):
             raise DomainError("账户外部键已存在且内容或共享账户身份不同", 409)
         old = dict(old)
         old.pop("archived_at")
@@ -162,6 +163,8 @@ def export_aliases(c, ledger_id):
 
 def archived_names(c, account_ids):
     if not account_ids:
+        return {}
+    if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='account_links'").fetchone():
         return {}
     slots = ",".join("?" for _ in account_ids)
     return dict(c.execute(f"""

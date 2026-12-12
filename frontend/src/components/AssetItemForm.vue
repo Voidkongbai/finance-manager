@@ -54,7 +54,7 @@ function save() {
           inputmode="decimal"
           required
           maxlength="15"
-          pattern="[0-9]+(\.[0-9]{1,2})?"
+          pattern="(?:0|[1-9][0-9]{0,11})(?:\.[0-9]{1,2})?"
       /></label>
       <label
         >数量<input v-model="form.quantity" type="number" min="1" max="1000000" step="1" required
@@ -71,9 +71,7 @@ function save() {
       <label
         >标签<textarea v-model="tags" placeholder="每行一个标签" maxlength="1229" rows="2" />
       </label>
-      <label class="form-footer"
-        >备注<textarea v-model="form.note" maxlength="2000" rows="3" />
-      </label>
+      <label class="wide">备注<textarea v-model="form.note" maxlength="2000" rows="3" /></label>
       <div class="form-footer assets-actions">
         <button type="submit">{{ busy ? '保存中…' : '保存物件' }}</button>
         <button type="button" class="secondary" @click="emit('cancel')">取消</button>

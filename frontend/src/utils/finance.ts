@@ -38,7 +38,7 @@ export function calendarAmount(value: bigint) {
   const magnitude = value < 0n ? -value : value
   if (magnitude < 100_000n) return decimal(magnitude)
   const unit =
-    magnitude >= 10_000_000_000n ? 10_000_000_000n : magnitude >= 1_000_000n ? 1_000_000n : 100_000n
+    magnitude >= 9_999_500_000n ? 10_000_000_000n : magnitude >= 995_000n ? 1_000_000n : 100_000n
   const label = unit === 10_000_000_000n ? '亿' : unit === 1_000_000n ? '万' : '千'
   const tenths = (magnitude * 10n + unit / 2n) / unit
   const fraction = tenths % 10n

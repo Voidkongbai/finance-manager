@@ -227,7 +227,7 @@ def create_app(database_path=None, mode=None, public_origin=None):
                      account_id: str | None = None, category_id: str | None = None,
                      status: Literal["active", "void", "all"] = "active",
                      sort: Literal["oldest", "newest"] = "oldest",
-                     limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0)):
+                     limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0, le=2**63 - 1)):
         start, end = range_valid(start_date, end_date)
         with db.reading(path) as c:
             return service.list_transactions(c, ledger_id, start_date=start, end_date=end, kind=kind,
@@ -284,7 +284,7 @@ def create_app(database_path=None, mode=None, public_origin=None):
             return service.statistics(c, ledger_id, start, end)
 
     @app.get("/api/ledgers/{ledger_id}/audit", dependencies=auth, tags=["审计"])
-    def audit(ledger_id: str, limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0)):
+    def audit(ledger_id: str, limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0, le=2**63 - 1)):
         with db.reading(path) as c:
             service.ledger(c, ledger_id)
             total = c.execute("SELECT COUNT(*) FROM audit_events WHERE ledger_id=?", (ledger_id,)).fetchone()[0]

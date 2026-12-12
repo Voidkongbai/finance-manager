@@ -11,6 +11,12 @@ const name = ref(''),
   opening = ref('0.00'),
   error = ref(''),
   notice = ref('')
+const accountIcons: Record<AccountType, string> = {
+  cash: '◉',
+  bank: '▤',
+  credit: '▣',
+  other: '◈',
+}
 const currencies = computed(() =>
   (ledger.globalBalances?.groups ?? []).map((group) => ({
     ...group,
@@ -69,13 +75,13 @@ async function submit() {
             </div>
           </div>
         </div>
-        <div class="two-columns">
+        <div class="two-columns account-sections">
           <article v-for="section in group.sections" :key="section.name" class="panel">
             <h2>{{ section.name }}</h2>
             <ul class="asset-list">
               <li v-for="account in section.rows" :key="account.id" class="account-card">
-                <span class="entry-icon" aria-hidden="true">{{
-                  account.type === 'cash' ? '◉' : '▤'
+                <span class="entry-icon" :data-account-type="account.type" aria-hidden="true">{{
+                  accountIcons[account.type]
                 }}</span>
                 <div>
                   <h3>{{ group.labels.get(account.id) }}</h3>
@@ -100,7 +106,7 @@ async function submit() {
         <fieldset class="form-grid" :disabled="ledger.writing || ledger.loading">
           <label
             >账户名称<input
-              v-model="name"
+              v-model.trim="name"
               name="name"
               required
               maxlength="100"
@@ -113,7 +119,7 @@ async function submit() {
             </select></label
           ><label
             >开户余额<input
-              v-model="opening"
+              v-model.trim="opening"
               name="opening_balance"
               inputmode="decimal"
               type="text"

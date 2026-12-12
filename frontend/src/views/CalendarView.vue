@@ -70,6 +70,22 @@ function pick(value: string) {
   month.value = value.slice(0, 7)
 }
 
+function chooseMonthInput(event: Event) {
+  const input = event.target as HTMLInputElement
+  if (input.value && validDateKey(input.value + '-01')) {
+    pick(input.value + '-01')
+  } else {
+    input.value = month.value
+  }
+}
+
+watch(
+  () => route.query.date,
+  (next) => {
+    if (validDateKey(next)) pick(next)
+  },
+)
+
 async function load() {
   const mine = ++requestVersion
   error.value = ''
@@ -147,14 +163,7 @@ watch(
           <button type="button" class="text-button" @click="pick(today)">今天</button>
           <label class="month-input"
             >选择月份
-            <input
-              type="month"
-              :value="month"
-              @change="
-                ($event.target as HTMLInputElement).value &&
-                pick(($event.target as HTMLInputElement).value + '-01')
-              "
-            />
+            <input type="month" :value="month" @change="chooseMonthInput" />
           </label>
         </div>
       </div>
@@ -191,7 +200,7 @@ watch(
             >
             <small
               v-if="byDate.get(cell.key)?.spending"
-              class="expense-text"
+              :class="byDate.get(cell.key)!.spending < 0n ? 'positive' : 'expense-text'"
               :title="decimal(byDate.get(cell.key)!.spending)"
               >{{ byDate.get(cell.key)!.spending < 0n ? '退' : '−'
               }}{{ calendarAmount(byDate.get(cell.key)!.spending) }}</small

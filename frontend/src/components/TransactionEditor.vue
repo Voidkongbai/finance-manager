@@ -102,7 +102,7 @@ async function saveEdit() {
   const payload = {
     revision: row.value.revision,
     date: date.value,
-    amount: amount.value,
+    amount: amount.value.trim(),
     memo: memo.value,
     category_id: categories.value.length ? category.value : null,
     source_account_id: source.value || null,
@@ -121,7 +121,7 @@ async function saveRefund() {
   const payload: TransactionInput = {
     kind: 'refund',
     date: date.value,
-    amount: amount.value,
+    amount: amount.value.trim(),
     memo: memo.value,
     refund_of_id: row.value.id,
   }
@@ -147,7 +147,11 @@ async function saveRefund() {
 async function saveVoid() {
   if (!confirmed.value) return
   await save(async (scope) => {
-    await bookRequest(endpoint + '/void', { method: 'POST', json: { reason: reason.value } }, scope)
+    await bookRequest(
+      endpoint + '/void',
+      { method: 'POST', json: { reason: reason.value.trim() } },
+      scope,
+    )
     mode.value = 'edit'
     row.value = undefined
     await load()
@@ -161,8 +165,8 @@ async function save(action: Parameters<typeof mutate>[0]) {
   try {
     await mutate(async (scope) => {
       await action(scope)
-      emit('changed')
       await refresh()
+      emit('changed')
     })
   } catch (e) {
     error.value = readable(e)
@@ -337,7 +341,7 @@ async function save(action: Parameters<typeof mutate>[0]) {
         <fieldset :disabled="ledger.writing">
           <label
             >作废原因<textarea
-              v-model="reason"
+              v-model.trim="reason"
               name="reason"
               required
               maxlength="500"

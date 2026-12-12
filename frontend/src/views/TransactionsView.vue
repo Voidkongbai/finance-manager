@@ -39,7 +39,7 @@ async function load(reset = false) {
       total.value = data.total
     }
   } catch (e) {
-    error.value = readable(e)
+    if (mine === version) error.value = readable(e)
   } finally {
     if (mine === version) loading.value = false
   }
@@ -102,11 +102,13 @@ onMounted(() => load())
           <button type="button" class="text-button" :disabled="loading" @click="reset">重置</button>
         </div>
       </form>
+      <p v-if="loading && !rows.length" class="hint" role="status">正在加载流水…</p>
       <EntryList v-if="!loading || rows.length" :rows="rows" detailed grouped @changed="reload" />
       <div class="pagination">
         <button class="secondary" :disabled="loading || offset === 0" @click="page(-20)">
           上一页</button
-        ><span id="page-info">第 {{ Math.floor(offset / 20) + 1 }} 页</span
+        ><span id="page-info"
+          >第 {{ Math.floor(offset / 20) + 1 }} / {{ Math.max(1, Math.ceil(total / 20)) }} 页</span
         ><button class="secondary" :disabled="loading || offset + 20 >= total" @click="page(20)">
           下一页
         </button>

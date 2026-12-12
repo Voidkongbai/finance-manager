@@ -81,6 +81,7 @@ export async function logout() {
     clearIdentity('已退出登录')
     channel?.postMessage('changed')
   } catch (error) {
+    if (error instanceof ApiError && error.status === 401) return
     auth.message = '退出尚未确认，请恢复网络后重试'
     throw error
   } finally {

@@ -12,21 +12,39 @@ watch(
   },
   { immediate: true },
 )
+let pointerDownOnBackdrop = false
+function onBackdropPointerDown(event: PointerEvent) {
+  pointerDownOnBackdrop = !props.busy && event.target === dialog.value
+}
+function onBackdropClick(event: MouseEvent) {
+  if (!props.busy && pointerDownOnBackdrop && event.target === dialog.value) emit('close')
+  pointerDownOnBackdrop = false
+}
 </script>
 <template>
-  <dialog ref="dialog" :aria-label="title" @cancel.prevent="!busy && emit('close')">
-    <div class="dialog-heading">
-      <h2>{{ title }}</h2>
-      <button
-        type="button"
-        class="text-button"
-        :disabled="busy"
-        aria-label="关闭弹窗"
-        @click="emit('close')"
-      >
-        ✕
-      </button>
+  <dialog
+    ref="dialog"
+    :aria-label="title"
+    @cancel.prevent="!busy && emit('close')"
+    @pointerdown="onBackdropPointerDown"
+    @click="onBackdropClick"
+  >
+    <div class="dialog-body">
+      <div class="dialog-heading">
+        <h2>{{ title }}</h2>
+        <button
+          type="button"
+          class="text-button dialog-close"
+          :disabled="busy"
+          aria-label="关闭弹窗"
+          @click="emit('close')"
+        >
+          ✕
+        </button>
+      </div>
+      <div class="dialog-content">
+        <slot />
+      </div>
     </div>
-    <slot />
   </dialog>
 </template>

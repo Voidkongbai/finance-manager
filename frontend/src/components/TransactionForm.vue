@@ -33,9 +33,23 @@ const kind = ref<Kind>('expense'),
 const pairedAccounts = computed(() => kind.value === 'transfer' || kind.value === 'repayment')
 const needSource = computed(() => kind.value === 'expense' || pairedAccounts.value)
 const needCategory = computed(() => ['expense', 'income'].includes(kind.value))
-watch(kind, () => {
+watch(kind, (next) => {
   category.value = ''
+  error.value = ''
+  notice.value = ''
+  if (
+    next === 'repayment' &&
+    destination.value &&
+    accountById(destination.value)?.type !== 'credit'
+  )
+    destination.value = ''
 })
+watch(
+  () => props.initialDate,
+  (next) => {
+    if (next) date.value = next
+  },
+)
 const availableCategories = computed(() =>
   ledger.categories.filter((item) => item.kind === kind.value),
 )
@@ -44,7 +58,10 @@ function pressAmount(value: string) {
     amount.value = amount.value.slice(0, -1)
     return
   }
-  const candidate = value === '.' && !amount.value ? '0.' : amount.value + value
+  let candidate: string
+  if (value === '.' && !amount.value) candidate = '0.'
+  else if (amount.value === '0' && value !== '.') candidate = value
+  else candidate = amount.value + value
   if (/^(?:0|[1-9][0-9]{0,11})?(?:\.[0-9]{0,2})?$/.test(candidate)) amount.value = candidate
 }
 async function submit(event: Event) {
@@ -54,7 +71,7 @@ async function submit(event: Event) {
   const payload: TransactionInput = {
     kind: kind.value,
     date: date.value,
-    amount: amount.value,
+    amount: amount.value.trim(),
     memo: memo.value,
   }
   const sourceAccount = accountById(source.value)
@@ -87,7 +104,12 @@ async function submit(event: Event) {
 }
 </script>
 <template>
-  <article class="panel" id="record-panel" :class="{ 'quick-record-panel': quick }">
+  <article
+    class="panel"
+    id="record-panel"
+    :class="{ 'quick-record-panel': quick }"
+    :data-kind="kind"
+  >
     <div class="panel-heading">
       <h2>{{ quick ? '交易详情' : '记一笔' }}</h2>
       <RouterLink v-if="quick" to="/transactions" class="quiet-link">

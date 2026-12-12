@@ -19,7 +19,11 @@ watch(
   () => props.item,
   (item, previous) => {
     state.value = item.status
-    if (item.status !== previous.status || item.latest_valuation !== previous.latest_valuation) {
+    if (
+      item.id !== previous.id ||
+      item.status !== previous.status ||
+      item.latest_valuation !== previous.latest_valuation
+    ) {
       valuation.date = item.status_date ?? props.day
       valuation.amount = ''
       valuation.note = ''
@@ -138,7 +142,7 @@ const nextStatus = computed(() => state.value !== props.item.status)
             inputmode="decimal"
             required
             maxlength="15"
-            pattern="[0-9]+(\.[0-9]{1,2})?"
+            pattern="(?:0|[1-9][0-9]{0,11})(?:\.[0-9]{1,2})?"
         /></label>
         <label class="wide">估值备注<input v-model="valuation.note" maxlength="2000" /></label>
         <div class="form-footer"><button type="submit">添加估值</button></div>
@@ -170,20 +174,24 @@ const nextStatus = computed(() => state.value !== props.item.status)
 .asset-detail-cost {
   display: grid;
   gap: 4px;
-  background: var(--tint);
-  color: var(--green);
+  background: var(--brand-tint);
+  color: var(--brand);
+  border: 1px solid var(--brand-line);
   border-radius: 12px;
-  padding: 16px;
+  padding: 14px 16px;
+  margin-bottom: 14px;
   overflow-wrap: anywhere;
 }
 .asset-detail-cost strong {
-  font-size: 27px;
+  font-size: clamp(22px, 5vw, 28px);
+  line-height: 1.2;
   font-variant-numeric: tabular-nums;
 }
 .asset-detail-facts {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
+  gap: 10px 14px;
+  margin-bottom: 16px;
 }
 .asset-detail-facts dt {
   color: var(--muted);
@@ -191,29 +199,40 @@ const nextStatus = computed(() => state.value !== props.item.status)
 }
 .asset-detail-facts dd {
   margin: 3px 0 0;
+  font-weight: 500;
   overflow-wrap: anywhere;
 }
 .asset-note {
   white-space: pre-wrap;
 }
-.asset-detail-actions,
+.asset-detail-actions {
+  display: flex;
+  gap: 10px;
+  align-items: end;
+  flex-wrap: wrap;
+}
 .asset-detail-actions form {
   display: flex;
   gap: 8px;
   align-items: end;
-  flex-wrap: wrap;
+  flex: 1 1 200px;
+}
+.asset-detail-actions form label {
+  flex: 1 1 120px;
 }
 .asset-status-label {
-  font-size: 11px;
+  font-size: 12px;
+  color: var(--muted);
 }
 .asset-detail-actions button {
   margin: 0;
   width: auto;
+  flex: none;
 }
 .asset-detail-section {
   margin-top: 16px;
   border-top: 1px solid var(--line);
-  padding-top: 12px;
+  padding-top: 14px;
 }
 .asset-detail-section summary {
   cursor: pointer;
@@ -229,13 +248,26 @@ const nextStatus = computed(() => state.value !== props.item.status)
 }
 .asset-valuation-list {
   padding: 0;
+  margin: 10px 0 14px;
   list-style: none;
 }
 .asset-valuation-list li {
   display: flex;
   justify-content: space-between;
+  align-items: baseline;
   gap: 12px;
-  margin: 8px 0;
+  padding: 8px 0;
   overflow-wrap: anywhere;
+}
+.asset-valuation-list li + li {
+  border-top: 1px solid var(--line);
+}
+@media (max-width: 480px) {
+  .asset-detail-actions > button {
+    width: 100%;
+  }
+  .asset-detail-actions form {
+    width: 100%;
+  }
 }
 </style>

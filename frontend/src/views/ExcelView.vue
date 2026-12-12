@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, shallowRef } from 'vue'
+import { computed, ref, shallowRef } from 'vue'
 import { ledger, bookRequest, mutate, refresh, ledgerEpoch } from '../composables/ledger'
 import { ApiError, readable, saveBlob } from '../api/client'
 import type { ImportResult } from '../types'
@@ -11,6 +11,12 @@ const file = shallowRef<File | null>(null),
   stage = ref('尚未预览'),
   committing = ref(false),
   downloading = ref(false)
+const stageKind = computed(() => {
+  if (stage.value === '已提交') return 'committed'
+  if (stage.value.startsWith('已预览')) return 'preview'
+  if (stage.value.includes('未通过')) return 'failed'
+  return 'idle'
+})
 let version = 0
 function choose(event: Event) {
   file.value = (event.target as HTMLInputElement).files?.[0] ?? null
@@ -122,7 +128,9 @@ async function download(path: string, name: string) {
     <article class="panel">
       <div class="panel-heading">
         <h2>导入 Excel</h2>
-        <span id="import-stage" class="badge" role="status">{{ stage }}</span>
+        <span id="import-stage" class="badge" :data-stage="stageKind" role="status">{{
+          stage
+        }}</span>
       </div>
       <p class="hint">仅导入当前账本。支持 .xlsx，最多 5 MiB、10,000 条业务记录。</p>
       <form id="import-form" @submit.prevent="inspect">
@@ -136,7 +144,11 @@ async function download(path: string, name: string) {
             @change="choose"
         /></label>
         <div class="button-row">
-          <button class="secondary" :disabled="ledger.writing || !file">1. 预览与校验</button
+          <button
+            class="secondary"
+            :disabled="ledger.writing || ledger.loading || committing || !file"
+          >
+            1. 预览与校验</button
           ><button
             id="commit-import"
             type="button"
@@ -153,29 +165,31 @@ async function download(path: string, name: string) {
             result.committed ? '已整批提交，以下为实际结果' : '校验通过，尚未写入，请核对后确认提交'
           }}
         </p>
-        <table>
-          <thead>
-            <tr>
-              <th>数据</th>
-              <th>新增</th>
-              <th>跳过</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr
-              v-for="[key, label] in [
-                ['accounts', '账户'],
-                ['categories', '分类'],
-                ['transactions', '流水'],
-              ] as const"
-              :key="key"
-            >
-              <td>{{ label }}</td>
-              <td>{{ result.counts[key].inserted }}</td>
-              <td>{{ result.counts[key].skipped }}</td>
-            </tr>
-          </tbody>
-        </table>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>数据</th>
+                <th>新增</th>
+                <th>跳过</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr
+                v-for="[key, label] in [
+                  ['accounts', '账户'],
+                  ['categories', '分类'],
+                  ['transactions', '流水'],
+                ] as const"
+                :key="key"
+              >
+                <td>{{ label }}</td>
+                <td>{{ result.counts[key].inserted }}</td>
+                <td>{{ result.counts[key].skipped }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
       </div>
       <p class="hint">
         预览不保存账目。更换文件或账本将清除预览，提交重新校验，任一行失败则整批回滚。

@@ -33,6 +33,7 @@ const busy = ref(false)
 const error = ref('')
 const notice = ref('')
 const modalError = ref('')
+const modalNotice = ref('')
 const backup = ref<File>()
 const backupInput = ref<HTMLInputElement>()
 const categories = computed(
@@ -58,7 +59,8 @@ async function run(action: () => Promise<void>, alert = error) {
   if (busy.value) return
   busy.value = true
   alert.value = ''
-  notice.value = ''
+  if (alert === modalError) modalNotice.value = ''
+  else notice.value = ''
   try {
     await action()
   } catch (failure) {
@@ -70,16 +72,21 @@ async function run(action: () => Promise<void>, alert = error) {
     busy.value = false
   }
 }
-async function refreshAfterWrite(message: string) {
-  notice.value = message
+async function refreshAfterWrite(message: string, inModal = false) {
+  if (inModal) modalNotice.value = message
+  else notice.value = message
   try {
     await refresh()
   } catch (failure) {
-    if (readable(failure)) error.value = '已保存，但列表刷新失败。请刷新列表查看。'
+    if (readable(failure)) {
+      const target = inModal ? modalError : error
+      target.value = '已保存，但列表刷新失败。请刷新列表查看。'
+    }
   }
 }
 function open(next: typeof panel.value) {
   modalError.value = ''
+  modalNotice.value = ''
   panel.value = next
 }
 function endpoint(id: string) {
@@ -116,7 +123,7 @@ function save(fields: AssetFields) {
       status.value = 'holding'
     }
     open('detail')
-    await refreshAfterWrite('物件已保存')
+    await refreshAfterWrite('物件已保存', true)
   }, modalError)
 }
 function changeItem(method: 'PUT' | 'POST', suffix: string, fields: object, message: string) {
@@ -131,13 +138,13 @@ function changeItem(method: 'PUT' | 'POST', suffix: string, fields: object, mess
             method,
             json: { ...fields, revision: item.revision },
           })
-    await refreshAfterWrite(message)
+    await refreshAfterWrite(message, true)
   }, modalError)
 }
 function changeCategory(id: string, options: Options) {
   void run(async () => {
     await request(base + '/categories/' + encodeURIComponent(id), options)
-    await refreshAfterWrite('分类已更新')
+    await refreshAfterWrite('分类已更新', true)
   }, modalError)
 }
 function saveCategory(id: string, fields: { name: string; icon: string }) {
@@ -147,7 +154,7 @@ function saveCategory(id: string, fields: { name: string; icon: string }) {
   }
   void run(async () => {
     await create('/categories', fields)
-    await refreshAfterWrite('分类已添加')
+    await refreshAfterWrite('分类已添加', true)
   }, modalError)
 }
 function importBackup() {
@@ -321,12 +328,12 @@ onMounted(() => void run(refresh))
         <AlertMessage :message="modalError" />
         <AlertMessage
           v-if="panel === 'detail' || panel === 'categories'"
-          :message="notice"
+          :message="modalNotice"
           success
         />
         <AssetItemForm
           v-if="panel === 'create' || (panel === 'edit' && selected)"
-          :key="panel"
+          :key="panel + ':' + (selected?.id ?? '')"
           :item="panel === 'edit' ? (selected ?? null) : null"
           :categories="inventory.categories"
           :day="inventory.as_of"
@@ -371,83 +378,141 @@ onMounted(() => void run(refresh))
   display: grid;
   grid-template-columns: minmax(0, 1.5fr) repeat(3, minmax(0, 1fr));
   gap: 10px;
-  padding: 10px;
+  padding: 12px;
   background: var(--subtle);
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: var(--radius-sm);
 }
 .physical-rows {
   list-style: none;
-  margin: 16px 0 0;
+  margin: 14px 0 0;
   padding: 0;
 }
 .physical-row {
   width: 100%;
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) minmax(80px, 45%);
-  gap: 10px;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 12px;
   align-items: center;
-  padding: 12px 2px;
+  padding: 12px 8px;
   text-align: left;
   color: var(--ink);
   background: transparent;
   border: 0;
-  border-radius: 6px;
+  border-radius: 10px;
+  box-shadow: none;
+  transition: background-color 0.15s ease;
 }
 .physical-rows li + li {
   border-top: 1px solid var(--line);
 }
-.physical-row:enabled:hover {
-  background: var(--tint);
+.physical-row:enabled:hover,
+.physical-row:focus-visible {
+  background: var(--subtle);
+  box-shadow: none;
 }
-.physical-item-label,
-.physical-item-cost {
+.physical-item-label {
+  min-width: 0;
   overflow-wrap: anywhere;
 }
+.physical-item-label strong {
+  display: block;
+  font-weight: 650;
+}
 .physical-item-cost {
+  max-width: 150px;
   text-align: end;
-  color: var(--green);
+  color: var(--brand);
   font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.physical-item-cost strong {
+  display: block;
+  font-size: 15px;
+  white-space: nowrap;
 }
 .physical-disclosure summary {
   cursor: pointer;
   font-weight: 650;
+  list-style-position: outside;
+  padding: 2px 0;
+}
+.physical-disclosure[open] summary {
+  margin-bottom: 12px;
 }
 .physical-disclosure label {
   margin-bottom: 12px;
+}
+.physical-category-summary {
+  margin: 0;
 }
 .physical-category-summary div {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
-  gap: 5px 14px;
-  padding: 6px 0;
+  align-items: baseline;
+  gap: 4px 14px;
+  padding: 8px 0;
+}
+.physical-category-summary div + div {
+  border-top: 1px solid var(--line);
 }
 .physical-category-summary dd {
   margin: 0;
   color: var(--muted);
+  font-variant-numeric: tabular-nums;
 }
 .physical-assets :deep(.assets-actions) {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
 }
 .physical-assets :deep(.assets-actions button) {
   margin: 0;
 }
 @media (max-width: 640px) {
-  .physical-metrics,
-  .physical-filters {
+  .physical-metrics {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
   }
   .physical-metrics .primary {
+    grid-column: 1 / -1;
+  }
+  .physical-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    padding: 10px;
+  }
+  .physical-filters > label:first-child,
+  .physical-filters > label:last-child {
     grid-column: 1 / -1;
   }
   .physical-heading {
     flex-wrap: wrap;
   }
+  .physical-actions {
+    width: 100%;
+  }
   .physical-actions button {
+    flex: 1 1 0;
     min-height: 44px;
+  }
+  .physical-row {
+    gap: 10px;
+    padding: 11px 4px;
+  }
+  .physical-item-cost {
+    max-width: 132px;
+  }
+  .physical-item-cost strong {
+    font-size: 14px;
+  }
+}
+@media (max-width: 480px) {
+  .physical-assets :deep(.assets-actions) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 </style>

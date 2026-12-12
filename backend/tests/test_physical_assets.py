@@ -41,7 +41,7 @@ def test_inventory_cost_valuation_status_and_user_isolation(client, book, monkey
     assert zero["purchase_date"] == "2026-01-31" and zero["holding_days"] == 1 and zero["daily_cost"] == "0.00"
     zero_value = post(client, ROOT + "/items/zero/valuations", {"id": "value", "date": "2026-01-31", "amount": "5"})
     assert zero_value["depreciation"] == {"amount": "-5.00", "percent": None, "days": 0, "daily_loss": None}
-    assert client.get(ROOT).json()["summary"]["daily_weighted"] == "5.81"
+    assert client.get(ROOT).json()["summary"]["daily_weighted"] == "2.95"
 
     route = ROOT + "/items/camera"
     value = {"id": "recent", "date": "2026-01-21", "amount": "40.00"}

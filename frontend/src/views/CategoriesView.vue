@@ -97,7 +97,7 @@ async function saveIcon() {
       <h2>添加分类</h2>
       <form id="category-form" @submit.prevent="submit">
         <fieldset class="form-grid" :disabled="ledger.writing || ledger.loading">
-          <label>分类名称<input v-model="name" name="name" required maxlength="100" /></label
+          <label>分类名称<input v-model.trim="name" name="name" required maxlength="100" /></label
           ><label
             >分类类型<select v-model="kind" name="kind">
               <option value="expense">支出</option>

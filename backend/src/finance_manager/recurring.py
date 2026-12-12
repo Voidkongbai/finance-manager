@@ -3,7 +3,7 @@ from calendar import monthrange
 from datetime import date
 import re
 
-from . import accounts, service
+from . import accounts, assets, service
 from .models import DomainError, TransactionIn, display, iso_date, money
 
 
@@ -168,10 +168,10 @@ def confirm(connection, ledger_id, bill_id, period, data):
     if previous and previous["status"] == "active":
         if previous["date"] != data.paid_date or previous["amount_cents"] != money(data.amount):
             raise DomainError("该期已入账，修改前请先作废原流水", 409)
-        return service.transaction_output(previous), False
+        return service.transaction_outputs(connection, [previous])[0], False
     if not bill["active"]:
         raise DomainError("该账单已暂停，请先恢复", 409)
-    if data.paid_date > date.today().isoformat():
+    if data.paid_date > assets.today():
         raise DomainError("实扣日期不能晚于今天")
     transaction, _ = service.create_transaction(connection, ledger_id, TransactionIn(
         external_key="recurring-" + service.identifier(),

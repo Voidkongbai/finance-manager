@@ -14,6 +14,7 @@ const route = useRoute(),
   name = ref(''),
   currency = ref('CNY'),
   error = ref(''),
+  createError = ref(''),
   creating = ref(false),
   pageTitle = ref<HTMLHeadingElement>()
 const linkGroups = [
@@ -67,6 +68,7 @@ watch(
     newBook.value = false
     name.value = ''
     error.value = ''
+    createError.value = ''
     if (!id) {
       if (auth.ready) await router.replace('/login')
       return
@@ -80,6 +82,7 @@ watch(
   { immediate: true },
 )
 async function choose(id: string) {
+  if (!id && ledger.books.length) return
   error.value = ''
   try {
     pickingBook.value = false
@@ -90,22 +93,28 @@ async function choose(id: string) {
 }
 function openBookCreation() {
   pickingBook.value = false
+  createError.value = ''
+  name.value = ''
   newBook.value = true
+}
+function closeBookCreation() {
+  newBook.value = false
+  createError.value = ''
 }
 async function createBook() {
   creating.value = true
-  error.value = ''
+  createError.value = ''
   try {
     const b = await request<Ledger>('/api/ledgers', {
       method: 'POST',
-      json: { name: name.value, currency: currency.value },
+      json: { name: name.value.trim(), currency: currency.value },
     })
     ledger.books.push(b)
     await selectBook(b.id)
     newBook.value = false
     name.value = ''
   } catch (e) {
-    error.value = readable(e)
+    createError.value = readable(e)
   } finally {
     creating.value = false
   }
@@ -181,7 +190,9 @@ async function exit() {
             :disabled="ledger.writing || ledger.loading || creating"
             @change="choose(($event.target as HTMLSelectElement).value)"
           >
-            <option value="">{{ ledger.books.length ? '选择账本' : '尚无账本' }}</option>
+            <option value="" :disabled="ledger.books.length > 0">
+              {{ ledger.books.length ? '选择账本' : '尚无账本' }}
+            </option>
             <option v-for="book in ledger.books" :key="book.id" :value="book.id">
               {{ book.name }} · {{ book.currency }}
             </option></select
@@ -189,7 +200,7 @@ async function exit() {
             id="new-ledger-button"
             class="secondary"
             :disabled="ledger.writing || ledger.loading || creating"
-            @click="newBook = true"
+            @click="openBookCreation"
           >
             新建账本
           </button>
@@ -212,7 +223,7 @@ async function exit() {
       <section v-if="!ledger.loading && !ledger.id && !accountPage" class="empty-state">
         <h2>从第一本账开始</h2>
         <p>创建账本后，可添加账户、分类和流水。</p>
-        <button @click="newBook = true">创建账本</button>
+        <button @click="openBookCreation">创建账本</button>
       </section>
       <RouterView v-else-if="ledger.id || accountPage" v-slot="{ Component }">
         <component
@@ -255,10 +266,10 @@ async function exit() {
       </ul>
       <button type="button" class="picker-create" @click="openBookCreation">＋ 新建账本</button>
     </ModalPanel>
-    <ModalPanel :open="newBook" title="创建账本" :busy="creating" @close="newBook = false"
+    <ModalPanel :open="newBook" title="创建账本" :busy="creating" @close="closeBookCreation"
       ><form id="ledger-form" @submit.prevent="createBook">
         <fieldset :disabled="creating">
-          <label>账本名称<input v-model="name" name="name" required maxlength="100" /></label
+          <label>账本名称<input v-model.trim="name" name="name" required maxlength="100" /></label
           ><label
             >账本币种<select v-model="currency" name="currency">
               <option
@@ -270,7 +281,7 @@ async function exit() {
             </select></label
           >
           <p class="hint">新账本归当前用户所有；一账一种币种，暂不换汇。</p>
-          <AlertMessage :message="error" /><button type="submit">
+          <AlertMessage :message="createError" /><button type="submit">
             {{ creating ? '创建中…' : '创建账本' }}
           </button>
         </fieldset>

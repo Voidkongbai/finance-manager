@@ -29,48 +29,54 @@ watch(
 </script>
 
 <template>
-  <label
-    >选择分类
-    <select
-      :value="selected"
-      :disabled="busy"
-      @change="choose(($event.target as HTMLSelectElement).value)"
-    >
-      <option value="">新建分类</option>
-      <option v-for="category in categories" :key="category.id" :value="category.id">
-        {{ categoryGlyph(category.icon) }} {{ category.name }}
-      </option>
-    </select>
-  </label>
-  <form @submit.prevent="emit('save', selected, { name, icon })">
-    <fieldset :disabled="busy">
-      <label>分类名称<input v-model.trim="name" required maxlength="100" /></label>
-      <CategoryIconPicker v-model="icon" />
-      <button type="submit">保存分类</button>
-    </fieldset>
-  </form>
-  <template v-if="selected && selected !== 'other'">
-    <button
-      v-if="!deleting"
-      type="button"
-      class="text-button"
-      :disabled="busy"
-      @click="deleting = true"
-    >
-      移除分类
-    </button>
-    <div v-else>
-      <p class="hint">
-        移除后，此分类下的物件会移入兜底分类「{{
-          categories.find(({ id }) => id === 'other')?.name
-        }}」。
-      </p>
-      <button type="button" class="secondary" :disabled="busy" @click="emit('remove', selected)">
-        确认移除分类
+  <div class="asset-category-manager">
+    <label
+      >选择分类
+      <select
+        :value="selected"
+        :disabled="busy"
+        @change="choose(($event.target as HTMLSelectElement).value)"
+      >
+        <option value="">新建分类</option>
+        <option v-for="category in categories" :key="category.id" :value="category.id">
+          {{ categoryGlyph(category.icon) }} {{ category.name }}
+        </option>
+      </select>
+    </label>
+    <form @submit.prevent="emit('save', selected, { name, icon })">
+      <fieldset :disabled="busy">
+        <label>分类名称<input v-model.trim="name" required maxlength="100" /></label>
+        <CategoryIconPicker v-model="icon" />
+        <div class="form-footer">
+          <button type="submit">保存分类</button>
+        </div>
+      </fieldset>
+    </form>
+    <div v-if="selected && selected !== 'other'" class="asset-category-danger">
+      <button
+        v-if="!deleting"
+        type="button"
+        class="text-button danger-text"
+        :disabled="busy"
+        @click="deleting = true"
+      >
+        移除分类
       </button>
-      <button type="button" class="text-button" :disabled="busy" @click="deleting = false">
-        取消移除
-      </button>
+      <div v-else>
+        <p class="hint">
+          移除后，此分类下的物件会移入兜底分类「{{
+            categories.find(({ id }) => id === 'other')?.name
+          }}」。
+        </p>
+        <div class="button-row">
+          <button type="button" class="danger" :disabled="busy" @click="emit('remove', selected)">
+            确认移除分类
+          </button>
+          <button type="button" class="text-button" :disabled="busy" @click="deleting = false">
+            取消移除
+          </button>
+        </div>
+      </div>
     </div>
-  </template>
+  </div>
 </template>

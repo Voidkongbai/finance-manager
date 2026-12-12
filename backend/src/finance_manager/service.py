@@ -276,12 +276,12 @@ def void_transaction(c, ledger_id, transaction_id, reason):
     if row["status"] == "void":
         if reason != row["void_reason"]:
             raise DomainError("流水已作废，不能修改原作废原因", 409)
-        return transaction_output(row)
+        return transaction_outputs(c, [row])[0]
     if c.execute("SELECT 1 FROM transactions WHERE ledger_id=? AND refund_of_id=? AND status='active' LIMIT 1", (ledger_id, transaction_id)).fetchone():
         raise DomainError("原流水尚有有效退款，请先作废退款", 409)
     c.execute("UPDATE transactions SET status='void',void_reason=?,voided_at=? WHERE id=?", (reason, now(), transaction_id))
     audit(c, ledger_id, transaction_id, "transaction.void", {"reason": reason})
-    return transaction_output(scoped(c, "transactions", ledger_id, transaction_id))
+    return transaction_outputs(c, [scoped(c, "transactions", ledger_id, transaction_id)])[0]
 
 
 def list_transactions(c, ledger_id, *, start_date=None, end_date=None, kind=None, account_id=None,

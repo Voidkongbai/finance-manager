@@ -67,7 +67,11 @@ const categoryMax = computed(() =>
             <div v-for="series in trendSeries" :key="series.metric" class="meter-row">
               <span>{{ series.label }}</span>
               <meter
-                :data-color="series.color"
+                :data-color="
+                  (series.metric === 'income') !== cents(row[series.metric]) < 0n
+                    ? 'income'
+                    : 'expense'
+                "
                 min="0"
                 max="100"
                 :value="percent(cents(row[series.metric]), monthMax)"
@@ -108,7 +112,7 @@ const categoryMax = computed(() =>
           <meter
             min="0"
             max="100"
-            :data-color="categoryMode === 'income' ? 'income' : 'expense'"
+            :data-color="(categoryMode === 'income') !== row.value < 0n ? 'income' : 'expense'"
             :value="percent(row.value, categoryMax)"
             :aria-label="row.name + ' ' + row[categoryMode]"
           />

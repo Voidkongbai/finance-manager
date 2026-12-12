@@ -2,7 +2,6 @@
 import json
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
-from zoneinfo import ZoneInfo
 
 from . import assets, db
 from .asset_models import AssetCategory, AssetCreate, ValuationCreate
@@ -84,14 +83,19 @@ def normalize_item(raw, categories, aliases, native, day, stamp):
     updated = legacy_time(raw.get("updatedAt"), created)
     purchase = raw.get("purchaseDate")
     if purchase in ("", None):
-        purchase = min(day, datetime.fromisoformat(created).astimezone(ZoneInfo("Asia/Shanghai")).date().isoformat())
+        purchase = min(day, datetime.fromisoformat(created).astimezone(assets.SHANGHAI).date().isoformat())
     source = raw.get("category")
     category = aliases.get(source, source) if isinstance(source, str) else None
     data = AssetCreate(
         id=raw.get("id"), name=raw.get("name"),
         category_id=category if category in categories else assets.FALLBACK,
-        emoji=raw.get("emoji", ""), location=raw.get("location", ""), unit_price=price(raw.get("price")),
-        quantity=raw.get("quantity", 1), purchase_date=purchase, tags=raw.get("tags", []), note=raw.get("note", ""),
+        emoji="" if raw.get("emoji") is None else raw.get("emoji"),
+        location="" if raw.get("location") is None else raw.get("location"),
+        unit_price=price(raw.get("price")),
+        quantity=1 if raw.get("quantity") is None else raw.get("quantity"),
+        purchase_date=purchase,
+        tags=[] if raw.get("tags") is None else raw.get("tags"),
+        note="" if raw.get("note") is None else raw.get("note"),
     )
     status = raw.get("status", "holding") if native else "holding"
     end = raw.get("statusDate") if native else None

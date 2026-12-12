@@ -1,12 +1,13 @@
 """Personal inventory and valuation history, independent of ledger transactions."""
 import json
 from collections import defaultdict
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from fractions import Fraction
-from zoneinfo import ZoneInfo
 
 from . import db
 from .models import DomainError, display, money
+
+SHANGHAI = timezone(timedelta(hours=8))
 
 DEFAULT_CATEGORIES = (
     ("digital", "数码", "technology"),
@@ -21,7 +22,7 @@ FALLBACK = "other"
 
 
 def today():
-    return datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
+    return datetime.now(SHANGHAI).date().isoformat()
 
 
 def delta_days(start, end):
@@ -227,6 +228,8 @@ def change_status(c, owner, key, data, day):
         return old
     check_revision(old, data.revision)
     end = None if data.status == "holding" else old["status_date"] or day
+    if end and end < old["purchase_date"]:
+        raise DomainError("持有截止日期不能早于购入日期")
     c.execute(
         """UPDATE physical_assets SET status=?,status_date=?,revision=revision+1,updated_at=?
            WHERE owner_id=? AND id=?""", (data.status, end, db.now(), owner, key)
@@ -360,11 +363,11 @@ def inventory(c, owner, day):
 
     summary = totals(holding)
     cost = sum(money(row["cost"], zero=True) for row in holding)
-    days = sum(row["holding_days"] for row in holding)
+    weighted_days = sum(row["holding_days"] * row["quantity"] for row in holding)
     daily = sum(Fraction(money(row["cost"], zero=True), row["holding_days"]) for row in holding)
     summary.update(
         daily_sum=rounded(daily),
-        daily_weighted=rounded(Fraction(cost * summary["quantity"], days)) if days else "0.00",
+        daily_weighted=rounded(Fraction(cost * summary["quantity"], weighted_days)) if weighted_days else "0.00",
         by_category=[
             {"category_id": cat["id"], **totals(grouped[cat["id"]])}
             for cat in categories if cat["id"] in grouped
