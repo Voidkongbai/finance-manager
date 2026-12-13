@@ -34,6 +34,7 @@ export interface Options {
   blob?: boolean
   csrf?: string
   quiet401?: boolean
+  timeoutMs?: number
 }
 export async function request<T>(path: string, options: Options = {}): Promise<T> {
   const mine = generation
@@ -44,7 +45,7 @@ export async function request<T>(path: string, options: Options = {}): Promise<T
   const signal = AbortSignal.any([
     controller.signal,
     ...(options.signal ? [options.signal] : []),
-    AbortSignal.timeout(20000),
+    AbortSignal.timeout(options.timeoutMs ?? 20000),
   ])
   let response: Response
   try {
@@ -100,4 +101,75 @@ export function saveBlob(blob: Blob, name: string) {
 }
 export function readable(error: unknown): string {
   return error instanceof Error && error.name !== 'AbortError' ? error.message : ''
+}
+export async function streamSsePost(
+  path: string,
+  json: unknown,
+  onEvent: (event: Record<string, unknown>) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  const mine = generation
+  const headers = new Headers({
+    'Content-Type': 'application/json',
+    Accept: 'text/event-stream',
+    'X-CSRF-Token': csrfToken,
+  })
+  const merged = AbortSignal.any([controller.signal, ...(signal ? [signal] : [])])
+  let response: Response
+  try {
+    response = await fetch(path, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(json),
+      credentials: 'same-origin',
+      cache: 'no-store',
+      signal: merged,
+    })
+  } catch {
+    if (controller.signal.aborted || signal?.aborted || mine !== generation)
+      throw new DOMException('请求已取消', 'AbortError')
+    throw new ApiError('与服务端的流式连接中断，请检查网络后重试')
+  }
+  if (mine !== generation) throw new DOMException('身份已改变', 'AbortError')
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}))
+    const message =
+      typeof data.detail === 'string'
+        ? data.detail
+        : Array.isArray(data.detail)
+          ? data.detail
+              .map((i: { message?: string; msg?: string }) => i.message ?? i.msg)
+              .join('\n')
+          : '请求未成功，请稍后重试'
+    if (response.status === 401) onUnauthorized()
+    throw new ApiError(message, response.status)
+  }
+  const reader = response.body?.getReader()
+  if (!reader) return
+  const decoder = new TextDecoder()
+  let buffer = ''
+  try {
+    while (true) {
+      const { value, done } = await reader.read()
+      if (mine !== generation) throw new DOMException('身份已改变', 'AbortError')
+      if (value) buffer += decoder.decode(value, { stream: true })
+      const chunks = buffer.split('\n\n')
+      buffer = chunks.pop() ?? ''
+      for (const chunk of chunks) {
+        const lines = chunk.split('\n')
+        const dataLines = lines.filter((l) => l.startsWith('data:')).map((l) => l.slice(5).trim())
+        if (!dataLines.length) continue
+        const payload = dataLines.join('\n')
+        try {
+          const parsed = JSON.parse(payload)
+          if (parsed && typeof parsed === 'object') onEvent(parsed as Record<string, unknown>)
+        } catch {
+          // 忽略非 JSON 心跳块
+        }
+      }
+      if (done) break
+    }
+  } finally {
+    reader.releaseLock()
+  }
 }

@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 10
 audit_actor = ContextVar("audit_actor", default=None)
 SCHEMA_V1 = """
 CREATE TABLE ledgers (
@@ -217,7 +217,83 @@ CREATE INDEX asset_audit_entity ON asset_audit_events(owner_id,entity_type,entit
 INSERT INTO schema_migrations VALUES(8,strftime('%Y-%m-%dT%H:%M:%SZ','now'));
 PRAGMA user_version=8;
 """
-MIGRATIONS = (SCHEMA_V1, MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5, MIGRATION_6, MIGRATION_7, MIGRATION_8)
+MIGRATION_9 = """
+CREATE TABLE agent_configs (
+ user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+ base_url TEXT NOT NULL DEFAULT '',
+ api_format TEXT NOT NULL CHECK(api_format IN ('auto','openai','anthropic')) DEFAULT 'auto',
+ model TEXT NOT NULL DEFAULT '',
+ key_nonce BLOB,
+ key_ciphertext BLOB,
+ key_hint TEXT NOT NULL DEFAULT '',
+ use_proxy INTEGER NOT NULL DEFAULT 0 CHECK(use_proxy IN (0,1)),
+ write_mode TEXT NOT NULL CHECK(write_mode IN ('smart','confirm_all','auto_all')) DEFAULT 'smart',
+ updated_at TEXT NOT NULL
+);
+CREATE TABLE agent_sessions (
+ user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+ summary TEXT NOT NULL DEFAULT '',
+ summary_tokens INTEGER NOT NULL DEFAULT 0,
+ last_prompt_tokens INTEGER NOT NULL DEFAULT 0,
+ compaction_count INTEGER NOT NULL DEFAULT 0,
+ updated_at TEXT NOT NULL
+);
+CREATE TABLE agent_messages (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ role TEXT NOT NULL CHECK(role IN ('user','assistant','tool','system_notice')),
+ content TEXT NOT NULL DEFAULT '',
+ tool_calls_json TEXT,
+ tool_call_id TEXT,
+ tool_name TEXT,
+ cards_json TEXT,
+ token_estimate INTEGER NOT NULL DEFAULT 0,
+ compacted INTEGER NOT NULL DEFAULT 0 CHECK(compacted IN (0,1)),
+ created_at TEXT NOT NULL
+);
+CREATE INDEX agent_message_user ON agent_messages(user_id,compacted,id);
+CREATE TABLE agent_pending_actions (
+ id TEXT PRIMARY KEY,
+ user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ message_id INTEGER REFERENCES agent_messages(id) ON DELETE SET NULL,
+ action_type TEXT NOT NULL,
+ payload_json TEXT NOT NULL,
+ summary_json TEXT NOT NULL,
+ status TEXT NOT NULL CHECK(status IN ('pending','executed','cancelled','expired')) DEFAULT 'pending',
+ result_json TEXT,
+ created_at TEXT NOT NULL,
+ resolved_at TEXT
+);
+CREATE INDEX agent_pending_user ON agent_pending_actions(user_id,status,created_at);
+CREATE TABLE agent_memories (
+ id TEXT PRIMARY KEY,
+ user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ category TEXT NOT NULL CHECK(category IN ('habit','mapping','budget','note')) DEFAULT 'habit',
+ content TEXT NOT NULL,
+ created_at TEXT NOT NULL,
+ updated_at TEXT NOT NULL
+);
+CREATE INDEX agent_memory_user ON agent_memories(user_id,updated_at);
+CREATE TABLE agent_custom_skills (
+ id TEXT PRIMARY KEY,
+ user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ name TEXT NOT NULL COLLATE NOCASE,
+ description TEXT NOT NULL,
+ instructions TEXT NOT NULL,
+ enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),
+ updated_at TEXT NOT NULL,
+ UNIQUE(user_id,name)
+);
+INSERT INTO schema_migrations VALUES(9,strftime('%Y-%m-%dT%H:%M:%SZ','now'));
+PRAGMA user_version=9;
+"""
+MIGRATION_10 = """
+ALTER TABLE agent_configs ADD COLUMN context_limit INTEGER NOT NULL DEFAULT 200000
+ CHECK(typeof(context_limit)='integer' AND context_limit BETWEEN 16000 AND 1000000);
+INSERT INTO schema_migrations VALUES(10,strftime('%Y-%m-%dT%H:%M:%SZ','now'));
+PRAGMA user_version=10;
+"""
+MIGRATIONS = (SCHEMA_V1, MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5, MIGRATION_6, MIGRATION_7, MIGRATION_8, MIGRATION_9, MIGRATION_10)
 SCHEMA = "".join(MIGRATIONS)
 
 

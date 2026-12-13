@@ -2,9 +2,12 @@
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { auth, logout } from './composables/auth'
+import { agent } from './composables/agent'
 import { currentBook, ledger, loadBooks, selectBook } from './composables/ledger'
 import { readable, request } from './api/client'
 import type { Ledger } from './types'
+import AgentDrawer from './components/AgentDrawer.vue'
+import AgentSettingsModal from './components/AgentSettingsModal.vue'
 import AlertMessage from './components/AlertMessage.vue'
 import ModalPanel from './components/ModalPanel.vue'
 const route = useRoute(),
@@ -22,6 +25,7 @@ const linkGroups = [
     '日常记账',
     [
       ['/', '◫', '账本概览'],
+      ['/agent', '✦', 'AI 助手'],
       ['/transactions', '≡', '流水账单'],
       ['/calendar', '▦', '记账日历'],
       ['/recurring', '↻', '周期账单'],
@@ -53,14 +57,14 @@ const mobileLinks = [
 ] as const
 const mobileRoot = computed(() => {
   if (
-    ['/accounts', '/assets', '/categories', '/excel', '/security', '/recurring'].includes(
+    ['/accounts', '/assets', '/categories', '/excel', '/security', '/recurring', '/agent'].includes(
       route.path,
     )
   )
     return '/more'
   return route.path === '/transactions' ? '/' : route.path
 })
-const accountPage = computed(() => ['/assets', '/security', '/more'].includes(route.path))
+const accountPage = computed(() => ['/assets', '/security', '/more', '/agent'].includes(route.path))
 watch(
   () => auth.user?.id,
   async (id) => {
@@ -205,17 +209,27 @@ async function exit() {
             新建账本
           </button>
         </div>
-        <button
-          type="button"
-          v-if="route.path !== '/assets'"
-          class="secondary mobile-book"
-          aria-haspopup="dialog"
-          :aria-label="currentBook() ? '切换账本 · ' + currentBook()?.name : '选择账本'"
-          :disabled="ledger.writing || ledger.loading || creating"
-          @click="pickingBook = true"
-        >
-          <span>{{ currentBook()?.name || '选择账本' }}</span>
-        </button>
+        <div class="topbar-mobile-actions">
+          <RouterLink
+            v-if="route.path !== '/agent'"
+            to="/agent"
+            class="secondary mobile-agent-link"
+            aria-label="打开 AI 助手"
+          >
+            <span aria-hidden="true">✦</span><span>助手</span>
+          </RouterLink>
+          <button
+            type="button"
+            v-if="route.path !== '/assets'"
+            class="secondary mobile-book"
+            aria-haspopup="dialog"
+            :aria-label="currentBook() ? '切换账本 · ' + currentBook()?.name : '选择账本'"
+            :disabled="ledger.writing || ledger.loading || creating"
+            @click="pickingBook = true"
+          >
+            <span>{{ currentBook()?.name || '选择账本' }}</span>
+          </button>
+        </div>
       </header>
 
       <AlertMessage :message="error" />
@@ -228,7 +242,12 @@ async function exit() {
       <RouterView v-else-if="ledger.id || accountPage" v-slot="{ Component }">
         <component
           :is="Component"
-          :key="auth.user.id + ':' + (accountPage ? '' : ledger.id)"
+          :key="
+            auth.user.id +
+            ':' +
+            (accountPage ? '' : ledger.id) +
+            (route.path === '/agent' ? '' : ':' + agent.dataVersion)
+          "
           @sign-out="exit"
         />
       </RouterView>
@@ -236,6 +255,17 @@ async function exit() {
         <a href="/docs" target="_blank" rel="noopener">API 文档</a>
       </footer>
     </main>
+    <button
+      v-if="route.path !== '/agent'"
+      type="button"
+      class="agent-fab"
+      :aria-expanded="agent.drawerOpen"
+      @click="agent.drawerOpen = !agent.drawerOpen"
+    >
+      <span aria-hidden="true">✦</span><span>AI 助手</span>
+    </button>
+    <AgentDrawer />
+    <AgentSettingsModal />
     <nav class="mobile-nav" aria-label="移动端导航">
       <RouterLink
         v-for="[path, icon, label] in mobileLinks"

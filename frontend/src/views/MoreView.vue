@@ -5,6 +5,7 @@ import { ledger } from '../composables/ledger'
 defineEmits<{ signOut: [] }>()
 
 const shortcuts = [
+  ['/agent', '✦', 'AI 助手', '口语记账、对账补差与智能收支分析'],
   ['/recurring', '↻', '周期账单', '管理按月扣费项目'],
   ['/accounts', '▤', '资金账户', '查看资产和负债'],
   ['/assets', '◇', '实物资产', '查看持有物件和日均成本'],

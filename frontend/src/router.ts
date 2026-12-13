@@ -64,6 +64,11 @@ export const router = createRouter({
       component: () => import('./views/SecurityView.vue'),
       meta: { title: '个人安全' },
     },
+    {
+      path: '/agent',
+      component: () => import('./views/AgentView.vue'),
+      meta: { title: 'AI 助手' },
+    },
   ],
 })
 router.beforeEach(async (to, from) => {

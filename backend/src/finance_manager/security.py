@@ -94,6 +94,11 @@ def create_user(path, name, password):
     return user_id
 
 
+def _revoke_agent_key(c, user_id):
+    if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='agent_configs'").fetchone():
+        c.execute("UPDATE agent_configs SET key_nonce=NULL, key_ciphertext=NULL, key_hint='' WHERE user_id=?", (user_id,))
+
+
 def reset_password(path, name, password):
     name, encoded = username(name), hash_password(password)
     with db.transaction(path) as c:
@@ -102,6 +107,7 @@ def reset_password(path, name, password):
             raise ValueError('用户不存在')
         c.execute('UPDATE users SET password_hash=?,credential_version=credential_version+1 WHERE id=?', (encoded, row['id']))
         c.execute('DELETE FROM auth_sessions WHERE user_id=?', (row['id'],))
+        _revoke_agent_key(c, row['id'])
         event(c, row['id'], 'user.password_reset.offline')
 
 
@@ -113,6 +119,8 @@ def set_active(path, name, active):
             raise ValueError('用户不存在')
         c.execute('UPDATE users SET active=?,credential_version=credential_version+1 WHERE id=?', (int(active), row['id']))
         c.execute('DELETE FROM auth_sessions WHERE user_id=?', (row['id'],))
+        if not active:
+            _revoke_agent_key(c, row['id'])
         event(c, row['id'], 'user.enable.offline' if active else 'user.disable.offline')
 
 

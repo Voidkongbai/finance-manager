@@ -139,7 +139,7 @@ def test_v7_upgrade_keeps_original_session_history_and_balances(tmp_path, monkey
             cookies = old.cookies
     with create(path) as upgraded:
         upgraded.cookies.update(cookies)
-        assert upgraded.get("/health").json()["schema_version"] == 8
+        assert upgraded.get("/health").json()["schema_version"] == db.SCHEMA_VERSION
         assert {url: upgraded.get(url).json() for url in before} == before
         assert upgraded.get(ROOT).json()["items"] == []
     backup, = tmp_path.glob("pre-migrate-*.sqlite3")

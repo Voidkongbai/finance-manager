@@ -1,0 +1,95 @@
+export type ApiFormat = 'auto' | 'openai' | 'anthropic'
+export type WriteMode = 'smart' | 'confirm_all' | 'auto_all'
+export type MemoryCategory = 'habit' | 'mapping' | 'budget' | 'note'
+
+export interface AgentConfig {
+  configured: boolean
+  base_url: string
+  api_format: ApiFormat
+  model: string
+  has_key: boolean
+  key_hint: string
+  use_proxy: boolean
+  write_mode: WriteMode
+  context_limit: number
+  allow_local_llm: boolean
+  proxy_default: string | null
+  updated_at: string | null
+}
+
+export interface AgentToolStep {
+  call_id?: string
+  name: string
+  label: string
+  ok?: boolean
+  running?: boolean
+}
+
+export interface TransactionRecordedCard {
+  type: 'transaction_recorded'
+  ledger_id: string
+  ledger_name: string
+  currency: string
+  transaction_id: string
+  kind: string
+  kind_label: string
+  date: string
+  amount: string
+  category_name: string
+  account_text: string
+  memo: string
+  status: 'active' | 'void'
+}
+
+export interface PendingActionCard {
+  type: 'pending_action'
+  action_id: string
+  action_type: string
+  status: 'pending' | 'executed' | 'cancelled' | 'expired'
+  title: string
+  subtitle?: string
+  details?: string[]
+  created_at?: string
+  resolved_at?: string | null
+}
+
+export type AgentCard = TransactionRecordedCard | PendingActionCard
+
+export interface AgentMessage {
+  id: number | string
+  role: 'user' | 'assistant' | 'system_notice'
+  content: string
+  tool_steps: AgentToolStep[]
+  cards: AgentCard[]
+  compacted?: boolean
+  created_at: string
+  streaming?: boolean
+}
+
+export interface AgentSessionView {
+  summary: string
+  compaction_count: number
+  context_tokens: number
+  context_limit: number
+  updated_at: string | null
+  messages: AgentMessage[]
+}
+
+export interface AgentMemory {
+  id: string
+  category: MemoryCategory
+  content: string
+  created_at?: string
+  updated_at?: string
+}
+
+export interface AgentSkill {
+  id: string
+  name: string
+  title: string
+  description: string
+  instructions: string
+  builtin: boolean
+  enabled: boolean
+  updated_at?: string
+}

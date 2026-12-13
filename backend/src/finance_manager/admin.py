@@ -24,7 +24,7 @@ def validate(path):
             raise ValueError("外键校验失败")
         if c.execute("PRAGMA user_version").fetchone()[0] != db.SCHEMA_VERSION:
             raise ValueError("备份模式版本与当前程序不一致，请使用配套版本")
-        for table in ("ledgers", "accounts", "categories", "transactions", "audit_events", "users", "auth_sessions", "login_challenges", "login_attempts", "security_events", "schema_migrations", "recurring_bills", "recurring_entries", "read_tokens", "read_token_ledgers", "shared_accounts", "account_links", "asset_categories", "physical_assets", "asset_valuations", "asset_audit_events"):
+        for table in ("ledgers", "accounts", "categories", "transactions", "audit_events", "users", "auth_sessions", "login_challenges", "login_attempts", "security_events", "schema_migrations", "recurring_bills", "recurring_entries", "read_tokens", "read_token_ledgers", "shared_accounts", "account_links", "asset_categories", "physical_assets", "asset_valuations", "asset_audit_events", "agent_configs", "agent_sessions", "agent_messages", "agent_pending_actions", "agent_memories", "agent_custom_skills"):
             c.execute(f"SELECT 1 FROM {table} LIMIT 1")
 
 
@@ -49,6 +49,7 @@ def restore(path, source):
             c.execute('DELETE FROM read_tokens')
             c.execute('DELETE FROM auth_sessions')
             c.execute('DELETE FROM login_challenges')
+            c.execute("UPDATE agent_configs SET key_nonce=NULL, key_ciphertext=NULL, key_hint=''")
             c.execute("INSERT INTO security_events(user_id,action,created_at) VALUES(NULL,'restore.revoke_all',?)", (db.now(),))
             c.commit()
             c.execute('PRAGMA wal_checkpoint(TRUNCATE)')

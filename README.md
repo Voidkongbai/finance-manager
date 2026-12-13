@@ -1,12 +1,45 @@
-# 账与本 · 本地财务管理系统 0.2
+# 账与本 · 本地财务管理系统
 
-Vue 3 + TypeScript + Vite 前端，FastAPI + SQLite 后端。支持独立账号密码登录、私有多账本、多资金账户、精确金额、收支统计、Excel 先预览后整批导入及导出。
+基于 **Vue 3 + TypeScript + Vite** 前端与 **FastAPI + SQLite（Schema v10）** 后端构建的个人/家庭本地财务管理系统。支持独立账号隔离、私有多账本、跨账本共享资金账户、精确整数分记账、周期账单、实物资产管理、Excel 导入导出，以及内置的**服务端 AI 财务助手（Agent）**。
 
-**当前只在本地开发；等待 Void 明确要求后再运行 Docker 或部署服务器。** 没有默认密码、公开注册或金融账户接入。旧 API_TOKEN 已停用，不能绕过账号与账本授权。
+界面全面适配桌面端与移动端（已针对 iPhone 17 `402 × 874` 视口做专项排版与触控优化），采用无内联脚本/样式的严格 CSP 安全基线。
 
-## 首次使用
+---
 
-环境：Python 3.13、Node 22.12+（本次使用 Node 26）、npm。项目根目录：
+## 核心功能
+
+### 1. 账本、账户与精确流水
+- **独立用户与多账本**：每用户仅可访问自己名下的账本；一账一种币种（支持 `CNY/USD/EUR/GBP/HKD/SGD/AUD/CAD/CHF/NZD`），不隐式换汇。
+- **跨账本共享资金账户**：同币种账户在多账本间共享开户余额与流水变动，同时提供「跨账本全局余额」与「单账本净额」双口径。
+- **五类流水与审计**：支持收入、支出、转账、信用卡还款、关联原流水部分/全额退款，支持修改（乐观锁校验）与作废，全链路写入 `audit_events` 审计日志。
+- **精确金额口径**：所有金额以十进制字符串传输、内部以整数分存储（拒绝浮点误差）；开户余额不计入收入，转账与还款不计入消费，退款按发生日冲减原分类。
+
+### 2. 统计分析、周期账单与实物资产
+- **收支统计与日历**：提供账本概览、按日/月/分类收支趋势图、跨账本同币种合并统计及记账日历视图。
+- **周期账单**：支持按日/周/月/年自定义周期计划，单月多期排期展示与逐期实扣确认落账。
+- **实物资产（CNY）**：记录持有物件、分类、购入价与数量、历史二手估值，自动计算持有天数、加权日均成本与折旧率，支持 JSON 备份合并导入导出。
+- **Excel 往返**：支持模板与示例下载、先 dry-run 预览校验后整批原子导入，以及完整账本导出。
+
+### 3. 内置 AI 财务助手（Agent）
+- **自配 LLM 供应商**：用户在「设置 → 模型供应商」填入 `Base URL` 与 `API Key` 即可拉取模型列表、测试连接并切换模型；服务端自动适配 **OpenAI 兼容接口**（DeepSeek、千问、OpenRouter、中转站等）与 **Anthropic `/v1/messages`**，支持按需启用服务端代理。
+- **12 个财务领域 Tools**：
+  - 查账与分析：`get_workspace_context`（账本/账户/分类词典与余额）、`search_transactions`（含备注与金额区间检索）、`analyze_finances`（整数分精确统计与环比上期涨跌幅）、`inspect_recurring_and_assets`（周期账单与实物资产）。
+  - 记账与管理：`record_transactions`（单/批量录入）、`reconcile_account_balance`（**一键对账补差**，输入实际余额自动算差额对齐账面）、`modify_or_void_transaction`、`manage_taxonomy`、`manage_recurring_bill`、`manage_physical_asset`。
+  - 技能与记忆：`load_skill`、`manage_memory`。
+- **6 大内置财务 Skills + 自定义 Skill**：
+  - 内置 `quick-bookkeeping`（极简口语速记与同音错别字账户容错）、`balance-reconciliation`（对账补差）、`financial-analysis`（多维收支诊断）、`batch-bill-import`（多行账单文本批量解析）、`recurring-steward`（周期订阅管家）、`asset-valuation`（实物资产折旧评估），按需渐进加载，并支持在前端新增/编辑自定义 Skill。
+- **单会话可配置上下文压缩与长期记忆**：
+  - 每用户维护全局唯一持久会话，支持自由配置自动压缩阈值（默认 `200k`，可选范围 `16k – 1000k`，内置 `64k/100k/128k/200k/400k` 快捷预设），超阈值自动将早期对话浓缩为 `<session_summary>` 并保留最近 6 轮原文，同时支持手动压缩与清空。
+  - 长期记账偏好与账户/分类映射独立存于 `agent_memories`，跨压缩永久保留。
+- **Prompt 前缀缓存优化**：System Prompt 采用静态优先排布，动态北京时间时间戳、当前前端选中账本与写操作模式固化在每轮 `user` 消息末尾发送给模型（前端聊天气泡不展示元数据标签），切换账本或跨天不破坏历史 KV Cache 前缀；Anthropic 协议同时附加 `cache_control: ephemeral` 断点。
+- **分级写操作安全确认**：默认 `smart` 模式（高置信度单笔常规记账直接落库并渲染带「一键撤销」的流水卡片；批量记账、对账补差、修改/作废旧账等先出预览卡片，点击「确认执行」才提交事务），可切换 `confirm_all` 或 `auto_all`。
+- **双形态交互**：独立 `/agent` 页面（桌面侧边栏 + 移动端顶栏 `✦ 助手` 与「我的」入口）+ 桌面端伴随侧边抽屉，写操作完成后自动刷新当前页面的余额与流水。
+
+---
+
+## 快速开始
+
+环境要求：**Python 3.13**、**Node.js 22.12+**、**npm**。
 
 ```bash
 cd /Users/void/Documents/Project/finance-manager
@@ -16,66 +49,80 @@ cd /Users/void/Documents/Project/finance-manager
 ./scripts/dev.sh
 ```
 
-创建账号时在终端两次隐藏输入12–128字符密码，不把密码写进命令、聊天或配置。随后打开 **http://127.0.0.1:8000/** 登录。每个用户只能看到自己的账本；其他使用者分别执行 `user-create 用户名`。普通账号没有账号管理或他人账本权限。
+- `user-create` 会在终端隐藏输入 12–128 位密码，不将密码写入命令、聊天或配置文件。
+- 启动后访问 **http://127.0.0.1:8000/** 登录使用。
+- 需要前端热更新开发时运行 `./scripts/dev.sh --hot`，访问 **http://127.0.0.1:5173/static/**（Vite 将 `/api` 同源代理至后端 `8000`）。
 
-`setup.sh` 安装精确锁定依赖并构建前端，境外依赖请求使用本机系统代理127.0.0.1:7897，环境仅作用于本条命令。若换机器，请按实际系统代理调整脚本。`dev.sh` 默认构建前端并由FastAPI同源托管，不依赖常驻Vite。已有数据仍保留原 `data/finance.sqlite3` 路径，程序升级前会安全备份。
+### 独立演示库体验
 
-需前端热更新时运行 `./scripts/dev.sh --hot`，访问 **http://127.0.0.1:5173/static/**。Vite代理 `/api` 至后端8000，保留Host，后端可信来源精确设为5173，不放宽生产保护。已实际验证代理下的Cookie登录、CSRF写入和跨源拒绝。
-
-## 可以直接体验的独立演示
-
-已实际生成 **`.demo/demo.sqlite3`**，账号名 **`demo`**。随机密码只在本机 **`.demo/credentials.json`**，目录权限0700、秘密文件0600，不在本文、版本库或交付包。请在本机安全查看此文件后登录，不要把内容发到聊天。
+可使用仓库配套的演示库 `.demo/demo.sqlite3`（账号 `demo`，随机密码仅保存在本机 `0600` 权限的 `.demo/credentials.json`），不会影响正式库 `data/finance.sqlite3`：
 
 ```bash
 ./scripts/dev.sh --demo
 ```
 
-仍访问 http://127.0.0.1:8000/，这是演示库，默认正式库不变。两个合成 CNY 账本的全局账户净额为 **69,760.00**，家庭日常及学习项目的单账本口径分别为 **64,120.00** 和 **5,640.00**；含三个账户类型、开户余额、三个月份、收支/转账/还款/部分退款和作废示例。
-
-停止演示服务后，可用一条命令清空或重建：
+停机后清空或重建演示库（详参 [docs/DEMO.md](docs/DEMO.md)）：
 
 ```bash
 ./scripts/manage.sh demo clear --confirm-stopped
 ./scripts/manage.sh demo rebuild --confirm-stopped
 ```
 
-二者仅操作当前项目固定、有库内外匹配标记的 `.demo/demo.sqlite3`，先做一致性备份，再清空或重建。演示账号保留，但密码随机轮换至本机私密文件、旧会话撤销。无路径参数，拒绝未标记库/符号链接；首次 `demo init` 拒绝覆盖现有内容。本次只在另一个临时副本验证了清空/重建，给Void的演示库保持完整。详情见 [演示说明](docs/DEMO.md)。
+---
 
-## 目录
+## 安全架构与凭据保护
 
-| 目录 | 内容 |
+- **认证与会话**：密码使用 `argon2-cffi`（Argon2id，64 MiB、3 passes）；登录签发 72 小时 `HttpOnly + SameSite=Strict` 会话 Cookie（HTTPS 生产环境自动启用 `Secure` 与 `__Host-` 前缀），数据库仅存 SHA-256 摘要；所有写操作校验会话绑定 `X-CSRF-Token`、精确 `Origin` 与 `Host`；登录具备数据库持久限流。
+- **前端内容安全**：全站执行严格 CSP（`script-src 'self'; style-src 'self'; connect-src 'self'`），前端使用自研 AST 块级 Markdown 渲染组件，**零 `v-html`、零内联样式**。
+- **LLM API Key 五层防护**：
+  1. 前端单向写入，查询接口仅返回脱敏尾号（如 `sk-••••uRew`），`localStorage` 零密钥；
+  2. 服务端使用 `cryptography`（`AES-256-GCM`）绑定 `user_id` 作为 AAD 加密落库，主密钥默认独立存放在 `0600` 权限文件（与 `.sqlite3` 备份物理分离）或经环境变量注入；
+  3. **防改 URL 偷 Key**：更换 `Base URL` 域名时后端强制要求重新填写 API Key，拒绝将旧 Key 发往新地址；
+  4. **防 SSRF 与重定向泄密**：默认强制 `https://`、拦截私网/回环/云元数据 IP、HTTP 客户端禁用跨站重定向（`follow_redirects=False`）；
+  5. 备份恢复、离线重置密码或禁用账号时自动清除已存密钥密文。
+- **只读 API v1**：支持离线按账本签发与吊销 256 位只读令牌，详参 [docs/READ_API_V1.md](docs/READ_API_V1.md)。
+
+---
+
+## 环境变量配置
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `APP_MODE` | `development` | `development` 或 `production`（生产要求 `APP_ORIGIN` 为 HTTPS） |
+| `APP_ORIGIN` | `http://127.0.0.1:8000` | 唯一可信站点来源，用于精确校验 `Host` 与 `Origin` |
+| `DATABASE_PATH` | `data/finance.sqlite3` | SQLite 数据库路径；升级前自动生成 `pre-migrate-*.sqlite3` 备份 |
+| `AGENT_MASTER_KEY` | 自动生成本地 `0600` 密钥文件 | 可选：32 字节 base64url 或 64 位十六进制主密钥（用于加密 LLM API Key） |
+| `AGENT_KEY_PATH` | `runtime/.agent_master.key` | 可选：自定义本地主密钥文件路径 |
+| `AGENT_PROXY_URL` | `http://127.0.0.1:7897` | 开启「启用服务端代理」时使用的代理地址（亦可读取 `HTTPS_PROXY`） |
+| `ALLOW_LOCAL_LLM` | 未开启（`0`） | 设为 `1` 时允许 Agent 连接本机回环地址（如本地 Ollama） |
+
+---
+
+## 项目目录
+
+| 目录 | 说明 |
 | --- | --- |
-| `frontend/` | Vue工程、精确npm锁；src下按views/components/api/composables/types拆分 |
-| `backend/` | Python工程、精确依赖锁、src/finance_manager、财务及安全测试 |
-| `docs/` | 使用/API/安全/迁移/验收；原需求在specs，历史文档和截图保留 |
-| `scripts/` | 本地安装、启动、用户管理、验证、打包 |
-| `deploy/` | 未来多阶段Docker及Compose配置，本次未执行 |
-| `artifacts/` | reports合成验证证据、logs临时日志、releases发行包及历史归档 |
-| `runtime/`、`data/`、`backups/`、`.demo/` | 本机运行、保全、备份和演示资料，全部排除Git/交付包 |
+| `backend/` | FastAPI 后端、精确锁文件（`requirements.lock` / `requirements-test.lock`）、财务业务内核、Agent 运行时与内置 `agent_skills/*.md`、后端测试 |
+| `frontend/` | Vue 3 + TypeScript + Vite 前端工程，按 `views / components / composables / api / types / utils` 拆分；构建产物输出至 `backend/src/finance_manager/static/` |
+| `scripts/` | 本地安装（`setup.sh`）、开发启动（`dev.sh`）、离线运维（`manage.sh`）、测试与打包脚本 |
+| `docs/` | [界面与业务口径](docs/UI.md)、[API 协议](docs/API.md)、[安全说明](docs/SECURITY.md)、[运维与备份恢复](docs/OPERATIONS.md)、[Excel 格式](docs/EXCEL.md)、[只读 API](docs/READ_API_V1.md) |
+| `deploy/` | 容器化配置模板（按需使用） |
+| `data/`、`backups/`、`runtime/`、`.demo/` | 本机数据库、备份、运行密钥与演示资料，全部由 `.gitignore` 排除，不进入 Git |
 
-构建资源由Vite写入 `backend/src/finance_manager/static/`，属于可再生输出，不跟踪Git；wheel和源码发行包会包含它。前端源码没有塞入单个App.vue，页面和安全状态各自有明确模块。
+---
 
-## 使用和保护
-
-账本选择/创建、资金账户、收支分类、五种流水、退款和作废、分页筛选、日期/月/分类统计、Excel模板/示例/预览提交均在中文界面操作。金额一律十进制**字符串**，内部整数分；开户余额不算收入，转账还款不算消费，退款按发生日冲减原分类。每账本单币种，暂不换汇。
-
-- [界面与业务口径](docs/UI.md) / [Excel格式](docs/EXCEL.md)
-- [安全、配置与官方依据](docs/SECURITY.md) / [API协议](docs/API.md)
-- [迁移、离线用户管理与恢复](docs/OPERATIONS.md)
-- [0.2 历史验收](docs/AUTH_VALIDATION.md) / [主管独立复核](docs/INDEPENDENT_REVIEW.md) / [目录与Git开发记录](docs/DEVELOPMENT.md)
-
-每次成功登录签发 72 小时会话，刷新页面和普通请求不续期。会话 Cookie 使用 HttpOnly、SameSite=Strict，生产必须HTTPS/Secure；所有写入还需会话绑定CSRF和可信Origin。登录有数据库持久限流。退出、改密、重设及禁用撤销会话；改密需验证旧密码。API财务和认证响应no-store，不在URL/浏览器存储放认证秘密。没有邮件找回、第三方登录、2FA或账本分享。
-
-旧v1数据库迁移至v2前用SQLite backup API保全。原无归属账本不可被首位访客接管，需离线 `unclaimed-ledgers`、`claim-ledger 账本ID 用户名` 明确分配。恢复备份不会复活旧会话。
-
-## 实际验证与Git
+## 测试与维护
 
 ```bash
-./scripts/test.sh
+# 运行后端测试（单元 + 集成 + 安全 + Agent）
+PYTHONPATH=backend/src .venv/bin/pytest backend/tests -q
+
+# 运行前端格式化检查、TypeScript 类型检查、构建与 Vitest 单测
+npm --prefix frontend run format:check
+npm --prefix frontend run build
+npm --prefix frontend run test
+
+# 在线一致性备份与离线恢复（恢复前需先停止服务）
+./scripts/manage.sh backup backups/manual-backup.sqlite3
+./scripts/manage.sh restore backups/manual-backup.sqlite3 --confirm-stopped
 ```
-
-2026-11-17 的 0.2 统一验收通过 **81项后端测试**（保留原69项并改为真实合成账号登录）、**9项前端测试**、TypeScript检查、Vue构建；真实浏览器已验证登录/刷新/改密/退出、A/B用户隔离、记账/退款/还款/转账/作废、Excel往返及网络重试；Vite代理和独立wheel也通过实际HTTP验证。报告见 `artifacts/reports/auth/`。本次没有执行Docker命令或远程部署，历史仅后端容器证据不代表当前版本。
-
-本地Git已建立，包含进行中真实快照和分阶段提交，无远程、无推送。日常用 `git status`、`git diff`、`git log --oneline`；最终提交见仓库最新验收提交。Git保存代码，不保存财务数据库、密码、会话或备份。
-
-默认 `data/finance.sqlite3` 在检查时已是v2，另有v1迁移备份，两者账本/账户/交易均为0；已额外做一致性保全，未删除或掩盖。当前证据不足以确定触发迁移的调用来源，不能声称默认库从未变更。详见验收记录；此后所有测试均用专属临时库。

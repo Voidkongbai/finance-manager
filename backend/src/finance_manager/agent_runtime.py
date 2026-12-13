@@ -1,0 +1,682 @@
+"""Agent 单会话运行时：流式 Tool Calling 编排与 >200k 上下文自动压缩。"""
+from __future__ import annotations
+
+import asyncio
+from collections.abc import AsyncIterator
+import json
+from typing import Any
+
+from starlette.concurrency import run_in_threadpool
+
+from . import agent_crypto, agent_llm, agent_prompts, agent_tools, db
+from .models import DomainError
+
+CONTEXT_LIMIT_TOKENS = 200_000
+KEEP_RECENT_TURNS = 6
+MAX_TOOL_ITERATIONS = 8
+
+TOOL_LABELS = {
+    "load_skill": "加载专业技能规程",
+    "manage_memory": "读写长期记账记忆",
+    "get_workspace_context": "读取账本、账户与分类字典",
+    "search_transactions": "检索历史流水",
+    "analyze_finances": "计算收支统计与环比分析",
+    "inspect_recurring_and_assets": "查询周期账单与实物资产",
+    "record_transactions": "记录财务流水",
+    "reconcile_account_balance": "核对账户余额并计算补差",
+    "modify_or_void_transaction": "变更或作废历史流水",
+    "manage_taxonomy": "管理账本、账户或分类",
+    "manage_recurring_bill": "管理周期账单",
+    "manage_physical_asset": "管理实物资产",
+}
+
+_USER_LOCKS: dict[str, asyncio.Lock] = {}
+
+
+def _user_lock(user_id: str) -> asyncio.Lock:
+    lock = _USER_LOCKS.get(user_id)
+    if lock is None:
+        lock = asyncio.Lock()
+        _USER_LOCKS[user_id] = lock
+    return lock
+
+
+def estimate_tokens(text: str) -> int:
+    if not text:
+        return 0
+    non_ascii = sum(1 for ch in text if ord(ch) > 127)
+    ascii_chars = len(text) - non_ascii
+    return max(1, int(non_ascii * 1.4 + ascii_chars / 3.6))
+
+
+def _ensure_session_row(c, user_id: str) -> dict[str, Any]:
+    row = c.execute("SELECT * FROM agent_sessions WHERE user_id=?", (user_id,)).fetchone()
+    if row is None:
+        ts = db.now()
+        c.execute(
+            "INSERT INTO agent_sessions(user_id,summary,summary_tokens,last_prompt_tokens,compaction_count,updated_at) "
+            "VALUES(?, '', 0, 0, 0, ?)",
+            (user_id, ts),
+        )
+        row = c.execute("SELECT * FROM agent_sessions WHERE user_id=?", (user_id,)).fetchone()
+    return dict(row)
+
+
+def _load_active_llm_messages(c, user_id: str) -> list[dict[str, Any]]:
+    rows = c.execute(
+        "SELECT id,role,content,tool_calls_json,tool_call_id,tool_name,cards_json,token_estimate,created_at "
+        "FROM agent_messages WHERE user_id=? AND compacted=0 AND role IN ('user','assistant','tool') ORDER BY id",
+        (user_id,),
+    ).fetchall()
+    msgs: list[dict[str, Any]] = []
+    for r in rows:
+        content = r["content"]
+        if r["role"] == "user" and r["cards_json"]:
+            try:
+                meta = json.loads(r["cards_json"])
+                if isinstance(meta, dict) and meta.get("runtime_context"):
+                    content = f"{content}\n\n{meta['runtime_context']}"
+            except Exception:
+                pass
+        item: dict[str, Any] = {
+            "id": r["id"],
+            "role": r["role"],
+            "content": content,
+            "token_estimate": r["token_estimate"],
+            "created_at": r["created_at"],
+        }
+        if r["tool_calls_json"]:
+            try:
+                item["tool_calls"] = json.loads(r["tool_calls_json"])
+            except Exception:
+                pass
+        if r["tool_call_id"]:
+            item["tool_call_id"] = r["tool_call_id"]
+        if r["tool_name"]:
+            item["tool_name"] = r["tool_name"]
+        msgs.append(item)
+    return msgs
+
+
+def _estimate_context_tokens(system_prompt: str, session: dict[str, Any], active_msgs: list[dict[str, Any]]) -> int:
+    msg_tokens = sum(
+        (m.get("token_estimate") or estimate_tokens(m.get("content") or "")) + 8 for m in active_msgs
+    )
+    sys_tokens = estimate_tokens(system_prompt) + 900  # 包含工具 schema 估算开销
+    estimated = sys_tokens + msg_tokens
+    reported = int(session.get("last_prompt_tokens") or 0)
+    return max(estimated, reported) if active_msgs else sys_tokens
+
+
+def _user_context_limit(c, user_id: str) -> int:
+    row = c.execute("SELECT context_limit FROM agent_configs WHERE user_id=?", (user_id,)).fetchone()
+    if row and row["context_limit"]:
+        return int(row["context_limit"])
+    return CONTEXT_LIMIT_TOKENS
+
+
+def load_decrypted_config(db_path: str, user_id: str) -> dict[str, Any]:
+    with db.reading(db_path) as c:
+        row = c.execute("SELECT * FROM agent_configs WHERE user_id=?", (user_id,)).fetchone()
+    if row is None or not row["base_url"] or not row["model"]:
+        raise DomainError("请先点击右上角「设置」配置 LLM 接口地址、API Key 和模型名称", 400)
+    api_key = agent_crypto.decrypt_secret(db_path, user_id, row["key_nonce"], row["key_ciphertext"])
+    return {
+        "base_url": row["base_url"],
+        "api_format": row["api_format"],
+        "model": row["model"],
+        "api_key": api_key,
+        "use_proxy": bool(row["use_proxy"]),
+        "write_mode": row["write_mode"],
+        "context_limit": int(row["context_limit"] or CONTEXT_LIMIT_TOKENS),
+    }
+
+
+def _build_runtime_prompt(c, user_id: str, username: str, summary: str) -> str:
+    memories = [
+        dict(r)
+        for r in c.execute(
+            "SELECT id,category,content FROM agent_memories WHERE user_id=? ORDER BY updated_at DESC",
+            (user_id,),
+        )
+    ]
+    skills = agent_prompts.all_skills(c, user_id, enabled_only=True)
+    return agent_prompts.build_system_prompt(
+        username=username,
+        memories=memories,
+        skills=skills,
+        session_summary=summary,
+    )
+
+
+def _lookup_active_ledger(c, user_id: str, active_ledger_id: str | None) -> dict[str, Any] | None:
+    if not active_ledger_id:
+        return None
+    row = c.execute(
+        "SELECT id,name,currency FROM ledgers WHERE id=? AND owner_user_id=?",
+        (active_ledger_id, user_id),
+    ).fetchone()
+    return dict(row) if row else None
+
+
+def _select_compaction_cut(
+    active_msgs: list[dict[str, Any]], *, force: bool = False, limit: int = CONTEXT_LIMIT_TOKENS
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    user_indices = [idx for idx, msg in enumerate(active_msgs) if msg["role"] == "user"]
+    if len(user_indices) <= 1:
+        return [], active_msgs
+    if len(user_indices) > KEEP_RECENT_TURNS:
+        cut = user_indices[-KEEP_RECENT_TURNS]
+        return active_msgs[:cut], active_msgs[cut:]
+    if force or sum((m.get("token_estimate") or 0) for m in active_msgs) >= limit // 2:
+        keep_turns = min(2, len(user_indices) - 1)
+        cut = user_indices[-keep_turns]
+        return active_msgs[:cut], active_msgs[cut:]
+    return [], active_msgs
+
+
+def _format_transcript_for_summary(old_summary: str, to_compact: list[dict[str, Any]]) -> str:
+    lines: list[str] = []
+    if old_summary.strip():
+        lines.append("### 已有历史摘要\n" + old_summary.strip())
+    lines.append("### 新增待压缩对话记录")
+    for msg in to_compact:
+        role = msg["role"]
+        content = (msg.get("content") or "").strip()
+        if role == "tool":
+            if len(content) > 2000:
+                content = content[:2000] + "…(已截断)"
+            lines.append(f"[工具 {msg.get('tool_name') or ''}]: {content}")
+        elif role == "assistant":
+            tc_names = [tc.get("name", "") for tc in (msg.get("tool_calls") or [])]
+            prefix = f"[助手 调用:{','.join(tc_names)}] " if tc_names else "[助手]: "
+            if len(content) > 2500:
+                content = content[:2500] + "…"
+            lines.append(prefix + (content or "(仅调用工具)"))
+        else:
+            if len(content) > 2500:
+                content = content[:2500] + "…"
+            lines.append(f"[用户]: {content}")
+    joined = "\n".join(lines)
+    if len(joined) > 60_000:
+        joined = joined[:20_000] + "\n…(中间较早细节已省略)…\n" + joined[-35_000:]
+    return joined
+
+
+def _fallback_summary(old_summary: str, to_compact: list[dict[str, Any]]) -> str:
+    bullets = []
+    if old_summary.strip():
+        bullets.append(old_summary.strip()[:1200])
+    for msg in to_compact[-12:]:
+        if msg["role"] in ("user", "assistant") and (msg.get("content") or "").strip():
+            role_zh = "用户" if msg["role"] == "user" else "助手"
+            snippet = (msg["content"].strip().replace("\n", " "))[:160]
+            bullets.append(f"- {role_zh}：{snippet}")
+    return "\n".join(bullets)[:2400] or "历史上下文已压缩。"
+
+
+async def compact_session(
+    db_path: str,
+    user_id: str,
+    *,
+    cfg: dict[str, Any] | None = None,
+    force: bool = False,
+) -> dict[str, Any]:
+    with db.transaction(db_path) as c:
+        session = _ensure_session_row(c, user_id)
+        active_msgs = _load_active_llm_messages(c, user_id)
+        limit = int((cfg or {}).get("context_limit") or _user_context_limit(c, user_id))
+
+    to_compact, kept = _select_compaction_cut(active_msgs, force=force, limit=limit)
+    if not to_compact:
+        return {
+            "compacted": False,
+            "reason": "当前对话轮次较少，暂无需压缩",
+            "compaction_count": session["compaction_count"],
+            "summary": session["summary"],
+        }
+
+    transcript = _format_transcript_for_summary(session["summary"], to_compact)
+    new_summary = ""
+    if cfg is None:
+        try:
+            cfg = load_decrypted_config(db_path, user_id)
+        except DomainError:
+            cfg = None
+
+    if cfg is not None:
+        try:
+            res = await agent_llm.complete_text(
+                base_url=cfg["base_url"],
+                api_key=cfg["api_key"],
+                model=cfg["model"],
+                system_prompt=agent_prompts.COMPACTION_SYSTEM_PROMPT,
+                messages=[{"role": "user", "content": transcript}],
+                api_format=cfg["api_format"],
+                use_proxy=cfg["use_proxy"],
+                temperature=0.1,
+                max_tokens=1800,
+            )
+            new_summary = (res.get("text") or "").strip()
+        except Exception:
+            new_summary = ""
+
+    if not new_summary:
+        new_summary = _fallback_summary(session["summary"], to_compact)
+
+    summary_tokens = estimate_tokens(new_summary)
+    kept_tokens = sum((m.get("token_estimate") or estimate_tokens(m.get("content") or "")) + 8 for m in kept)
+    new_estimate = summary_tokens + kept_tokens + 1200
+    compact_ids = [m["id"] for m in to_compact]
+
+    with db.transaction(db_path) as c:
+        slots = ",".join("?" for _ in compact_ids)
+        c.execute(f"UPDATE agent_messages SET compacted=1 WHERE user_id=? AND id IN ({slots})", [user_id, *compact_ids])
+        new_count = int(session["compaction_count"]) + 1
+        ts = db.now()
+        c.execute(
+            "UPDATE agent_sessions SET summary=?, summary_tokens=?, last_prompt_tokens=?, compaction_count=?, updated_at=? WHERE user_id=?",
+            (new_summary, summary_tokens, new_estimate, new_count, ts, user_id),
+        )
+        notice_text = f"上下文已自动压缩（第 {new_count} 次 · 浓缩了 {len(compact_ids)} 条历史记录，保留近期对话与长期记忆）"
+        c.execute(
+            "INSERT INTO agent_messages(user_id,role,content,token_estimate,compacted,created_at) VALUES(?,?,?,?,0,?)",
+            (user_id, "system_notice", notice_text, 0, ts),
+        )
+
+    return {
+        "compacted": True,
+        "compacted_messages": len(compact_ids),
+        "compaction_count": new_count,
+        "summary": new_summary,
+        "context_tokens": new_estimate,
+        "context_limit": limit,
+    }
+
+
+def get_session_view(db_path: str, user_id: str, username: str, active_ledger_id: str | None = None) -> dict[str, Any]:
+    with db.transaction(db_path) as c:
+        session = _ensure_session_row(c, user_id)
+        context_limit = _user_context_limit(c, user_id)
+        active_llm = _load_active_llm_messages(c, user_id)
+        system_prompt = _build_runtime_prompt(c, user_id, username, session["summary"])
+        context_tokens = _estimate_context_tokens(system_prompt, session, active_llm)
+
+        # 读取所有可见消息（保留最近 120 条以防历史过长卡顿前端）
+        raw_rows = c.execute(
+            "SELECT id,role,content,tool_calls_json,tool_name,cards_json,compacted,created_at "
+            "FROM agent_messages WHERE user_id=? ORDER BY id DESC LIMIT 200",
+            (user_id,),
+        ).fetchall()
+        raw_rows = list(reversed(raw_rows))
+
+        pending_rows = {
+            r["id"]: dict(r)
+            for r in c.execute(
+                "SELECT id,status,result_json,resolved_at FROM agent_pending_actions WHERE user_id=?",
+                (user_id,),
+            )
+        }
+
+    # 将连续的中间 tool 调用归并到最终 assistant 回复上，前端展示干净有序
+    timeline: list[dict[str, Any]] = []
+    pending_tools: list[dict[str, Any]] = []
+    pending_cards: list[dict[str, Any]] = []
+
+    def _hydrate_cards(cards: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        out = []
+        for card in cards:
+            copy = dict(card)
+            if copy.get("type") == "pending_action" and copy.get("action_id") in pending_rows:
+                st = pending_rows[copy["action_id"]]
+                copy["status"] = st["status"]
+                copy["resolved_at"] = st["resolved_at"]
+            out.append(copy)
+        return out
+
+    for r in raw_rows:
+        role = r["role"]
+        if role == "tool":
+            t_ok = True
+            try:
+                parsed = json.loads(r["content"] or "{}")
+                if isinstance(parsed, dict) and parsed.get("error"):
+                    t_ok = False
+            except Exception:
+                pass
+            pending_tools.append({
+                "name": r["tool_name"] or "tool",
+                "label": TOOL_LABELS.get(r["tool_name"] or "", r["tool_name"] or "工具调用"),
+                "ok": t_ok,
+            })
+            if r["cards_json"]:
+                try:
+                    pending_cards.extend(json.loads(r["cards_json"]))
+                except Exception:
+                    pass
+            continue
+        if role == "assistant" and r["tool_calls_json"] and not (r["content"] or "").strip():
+            # 纯 tool_calls 中间步不单独渲染空聊天气泡
+            continue
+        if role == "assistant":
+            own_cards = []
+            if r["cards_json"]:
+                try:
+                    own_cards = json.loads(r["cards_json"])
+                except Exception:
+                    pass
+            merged_cards = _hydrate_cards(own_cards or pending_cards)
+            timeline.append({
+                "id": r["id"],
+                "role": "assistant",
+                "content": r["content"],
+                "tool_steps": pending_tools,
+                "cards": merged_cards,
+                "compacted": bool(r["compacted"]),
+                "created_at": r["created_at"],
+            })
+            pending_tools = []
+            pending_cards = []
+            continue
+        if role in ("user", "system_notice"):
+            pending_tools = []
+            pending_cards = []
+            timeline.append({
+                "id": r["id"],
+                "role": role,
+                "content": r["content"],
+                "tool_steps": [],
+                "cards": [],
+                "compacted": bool(r["compacted"]),
+                "created_at": r["created_at"],
+            })
+
+    return {
+        "summary": session["summary"],
+        "compaction_count": session["compaction_count"],
+        "context_tokens": context_tokens,
+        "context_limit": context_limit,
+        "updated_at": session["updated_at"],
+        "messages": timeline[-80:],
+    }
+
+
+def reset_session(db_path: str, user_id: str) -> dict[str, Any]:
+    with db.transaction(db_path) as c:
+        ts = db.now()
+        limit = _user_context_limit(c, user_id)
+        c.execute("DELETE FROM agent_messages WHERE user_id=?", (user_id,))
+        c.execute(
+            "UPDATE agent_pending_actions SET status='cancelled', resolved_at=? WHERE user_id=? AND status='pending'",
+            (ts, user_id),
+        )
+        c.execute(
+            "INSERT INTO agent_sessions(user_id,summary,summary_tokens,last_prompt_tokens,compaction_count,updated_at) "
+            "VALUES(?,'',0,0,0,?) ON CONFLICT(user_id) DO UPDATE SET summary='', summary_tokens=0, "
+            "last_prompt_tokens=0, compaction_count=0, updated_at=excluded.updated_at",
+            (user_id, ts),
+        )
+    return {"ok": True, "context_tokens": 0, "context_limit": limit}
+
+
+async def run_chat_stream(
+    db_path: str,
+    user: dict[str, Any],
+    message: str,
+    active_ledger_id: str | None = None,
+) -> AsyncIterator[dict[str, Any]]:
+    user_id = user["id"]
+    username = user["username"]
+    lock = _user_lock(user_id)
+    if lock.locked():
+        raise DomainError("上一条对话仍在回复中，请稍候片刻再发送", 409)
+
+    async with lock:
+        cfg = await run_in_threadpool(load_decrypted_config, db_path, user_id)
+        cleaned = (message or "").strip()
+        if not cleaned:
+            raise DomainError("请输入你想记账或咨询的内容")
+        if len(cleaned) > 30_000:
+            raise DomainError("单条消息不能超过 30,000 字符")
+
+        # 写入用户消息并固化本轮运行时上下文（时间戳/当前账本/写模式），保证历史前缀不可变以最大化 KV 缓存命中
+        def _save_user_msg():
+            with db.transaction(db_path) as c:
+                _ensure_session_row(c, user_id)
+                active_ledger = _lookup_active_ledger(c, user_id, active_ledger_id)
+                runtime_ctx = agent_prompts.format_runtime_context(active_ledger, cfg["write_mode"])
+                user_tokens = estimate_tokens(cleaned) + estimate_tokens(runtime_ctx)
+                ts = db.now()
+                cur = c.execute(
+                    "INSERT INTO agent_messages(user_id,role,content,cards_json,token_estimate,compacted,created_at) "
+                    "VALUES(?,?,?,?,?,0,?)",
+                    (
+                        user_id,
+                        "user",
+                        cleaned,
+                        json.dumps({"runtime_context": runtime_ctx}, ensure_ascii=False),
+                        user_tokens,
+                        ts,
+                    ),
+                )
+                c.execute("UPDATE agent_sessions SET updated_at=? WHERE user_id=?", (ts, user_id))
+                return cur.lastrowid, ts
+
+        user_msg_id, user_ts = await run_in_threadpool(_save_user_msg)
+        yield {"type": "user_saved", "id": user_msg_id, "created_at": user_ts}
+
+        turn_cards: list[dict[str, Any]] = []
+        turn_tool_steps: list[dict[str, Any]] = []
+        any_mutated = False
+        final_text = ""
+        last_context_tokens = 0
+
+        for step in range(MAX_TOOL_ITERATIONS):
+            def _prepare_prompt_and_msgs():
+                with db.reading(db_path) as c:
+                    session = _ensure_session_row(c, user_id)
+                    active_msgs = _load_active_llm_messages(c, user_id)
+                    sys_prompt = _build_runtime_prompt(c, user_id, username, session["summary"])
+                    ctx_tokens = _estimate_context_tokens(sys_prompt, session, active_msgs)
+                    return session, active_msgs, sys_prompt, ctx_tokens
+
+            session, active_msgs, system_prompt, ctx_tokens = await run_in_threadpool(_prepare_prompt_and_msgs)
+            last_context_tokens = ctx_tokens
+
+            context_limit = int(cfg.get("context_limit") or CONTEXT_LIMIT_TOKENS)
+            if ctx_tokens >= context_limit:
+                limit_label = f"{context_limit // 1000}k"
+                yield {"type": "status", "text": f"上下文已超 {limit_label}，正在自动压缩历史摘要…"}
+                comp = await compact_session(db_path, user_id, cfg=cfg, force=False)
+                if comp.get("compacted"):
+                    yield {
+                        "type": "compacted",
+                        "compaction_count": comp["compaction_count"],
+                        "context_tokens": comp["context_tokens"],
+                        "context_limit": context_limit,
+                        "message": f"上下文已自动压缩（第 {comp['compaction_count']} 次）",
+                    }
+                    session, active_msgs, system_prompt, ctx_tokens = await run_in_threadpool(_prepare_prompt_and_msgs)
+                    last_context_tokens = ctx_tokens
+
+            step_text = ""
+            step_calls: list[dict[str, Any]] = []
+            step_usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+
+            async for evt in agent_llm.stream_completion(
+                base_url=cfg["base_url"],
+                api_key=cfg["api_key"],
+                model=cfg["model"],
+                system_prompt=system_prompt,
+                messages=active_msgs,
+                tools=agent_tools.TOOL_SCHEMAS,
+                api_format=cfg["api_format"],
+                use_proxy=cfg["use_proxy"],
+            ):
+                if evt["type"] == "text_delta":
+                    step_text += evt["text"]
+                    yield {"type": "text_delta", "text": evt["text"]}
+                elif evt["type"] == "done":
+                    step_text = evt.get("text") or step_text
+                    step_calls = evt.get("tool_calls") or []
+                    step_usage = evt.get("usage") or step_usage
+
+            reported_total = int(step_usage.get("total_tokens") or 0)
+            if reported_total > 0:
+                last_context_tokens = reported_total
+                def _update_usage():
+                    with db.transaction(db_path) as c:
+                        c.execute(
+                            "UPDATE agent_sessions SET last_prompt_tokens=?, updated_at=? WHERE user_id=?",
+                            (reported_total, db.now(), user_id),
+                        )
+                await run_in_threadpool(_update_usage)
+
+            if step_calls:
+                # 保存带 tool_calls 的 assistant 中间消息
+                def _save_assistant_calls():
+                    with db.transaction(db_path) as c:
+                        c.execute(
+                            "INSERT INTO agent_messages(user_id,role,content,tool_calls_json,token_estimate,compacted,created_at) "
+                            "VALUES(?,?,?,?,?,0,?)",
+                            (
+                                user_id,
+                                "assistant",
+                                step_text,
+                                json.dumps(step_calls, ensure_ascii=False),
+                                estimate_tokens(step_text) + estimate_tokens(json.dumps(step_calls, ensure_ascii=False)),
+                                db.now(),
+                            ),
+                        )
+                await run_in_threadpool(_save_assistant_calls)
+                if step_text.strip():
+                    yield {"type": "text_delta", "text": "\n\n"}
+
+                for call in step_calls:
+                    tool_name = call["name"]
+                    label = TOOL_LABELS.get(tool_name, tool_name)
+                    yield {"type": "tool_start", "call_id": call["id"], "name": tool_name, "label": label}
+
+                    result_obj, cards, mutated = await run_in_threadpool(
+                        agent_tools.dispatch_tool,
+                        db_path,
+                        user_id,
+                        cfg["write_mode"],
+                        tool_name,
+                        call.get("arguments") or {},
+                    )
+                    if mutated:
+                        any_mutated = True
+                    ok = not (isinstance(result_obj, dict) and result_obj.get("error"))
+                    turn_tool_steps.append({"name": tool_name, "label": label, "ok": ok})
+                    if cards:
+                        turn_cards.extend(cards)
+
+                    result_json = json.dumps(result_obj, ensure_ascii=False)
+                    def _save_tool_msg(cid=call["id"], tname=tool_name, rjson=result_json, crds=cards):
+                        with db.transaction(db_path) as c:
+                            c.execute(
+                                "INSERT INTO agent_messages(user_id,role,content,tool_call_id,tool_name,cards_json,token_estimate,compacted,created_at) "
+                                "VALUES(?,?,?,?,?,?,?,0,?)",
+                                (
+                                    user_id,
+                                    "tool",
+                                    rjson,
+                                    cid,
+                                    tname,
+                                    json.dumps(crds, ensure_ascii=False) if crds else None,
+                                    estimate_tokens(rjson),
+                                    db.now(),
+                                ),
+                            )
+                    await run_in_threadpool(_save_tool_msg)
+                    yield {
+                        "type": "tool_end",
+                        "call_id": call["id"],
+                        "name": tool_name,
+                        "label": label,
+                        "ok": ok,
+                        "cards": cards,
+                        "mutated": mutated,
+                    }
+                continue
+
+            # 无工具调用，保存最终助手回复
+            final_text = step_text.strip() or "已完成处理。"
+            def _save_final():
+                with db.transaction(db_path) as c:
+                    ts = db.now()
+                    cur = c.execute(
+                        "INSERT INTO agent_messages(user_id,role,content,cards_json,token_estimate,compacted,created_at) "
+                        "VALUES(?,?,?,?,?,0,?)",
+                        (
+                            user_id,
+                            "assistant",
+                            final_text,
+                            json.dumps(turn_cards, ensure_ascii=False) if turn_cards else None,
+                            estimate_tokens(final_text),
+                            ts,
+                        ),
+                    )
+                    msg_id = cur.lastrowid
+                    for card in turn_cards:
+                        if card.get("type") == "pending_action" and card.get("action_id"):
+                            c.execute(
+                                "UPDATE agent_pending_actions SET message_id=? WHERE id=? AND user_id=?",
+                                (msg_id, card["action_id"], user_id),
+                            )
+                    c.execute("UPDATE agent_sessions SET updated_at=? WHERE user_id=?", (ts, user_id))
+                    return msg_id, ts
+
+            asst_id, asst_ts = await run_in_threadpool(_save_final)
+            yield {
+                "type": "done",
+                "message": {
+                    "id": asst_id,
+                    "role": "assistant",
+                    "content": final_text,
+                    "tool_steps": turn_tool_steps,
+                    "cards": turn_cards,
+                    "created_at": asst_ts,
+                },
+                "context_tokens": last_context_tokens,
+                "context_limit": context_limit,
+                "mutated": any_mutated,
+            }
+            return
+
+        # 超过最大工具迭代次数时的兜底收敛
+        fallback_msg = "本轮工具调用步骤较多已暂停，请告诉我是否需要继续深入处理。"
+        def _save_limit_msg():
+            with db.transaction(db_path) as c:
+                ts = db.now()
+                cur = c.execute(
+                    "INSERT INTO agent_messages(user_id,role,content,cards_json,token_estimate,compacted,created_at) "
+                    "VALUES(?,?,?,?,?,0,?)",
+                    (
+                        user_id,
+                        "assistant",
+                        fallback_msg,
+                        json.dumps(turn_cards, ensure_ascii=False) if turn_cards else None,
+                        estimate_tokens(fallback_msg),
+                        ts,
+                    ),
+                )
+                return cur.lastrowid, ts
+
+        asst_id, asst_ts = await run_in_threadpool(_save_limit_msg)
+        yield {"type": "text_delta", "text": fallback_msg}
+        yield {
+            "type": "done",
+            "message": {
+                "id": asst_id,
+                "role": "assistant",
+                "content": fallback_msg,
+                "tool_steps": turn_tool_steps,
+                "cards": turn_cards,
+                "created_at": asst_ts,
+            },
+            "context_tokens": last_context_tokens,
+            "context_limit": int(cfg.get("context_limit") or CONTEXT_LIMIT_TOKENS),
+            "mutated": any_mutated,
+        }

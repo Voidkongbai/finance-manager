@@ -1,0 +1,121 @@
+import { describe, expect, it, vi } from 'vitest'
+import { mount } from '@vue/test-utils'
+import { createMemoryHistory, createRouter } from 'vue-router'
+import { parseMarkdown } from '../src/utils/markdown'
+import MarkdownBlocks from '../src/components/MarkdownBlocks.vue'
+import AgentChat from '../src/components/AgentChat.vue'
+import { agent, resetAgentState } from '../src/composables/agent'
+
+describe('Agent Markdown 与交互卡片', () => {
+  it('安全解析标题、加粗、行内代码、列表与表格且不执行 HTML', () => {
+    const src = [
+      '### 本月总结',
+      '总支出 **120.50**，主分类 `餐饮`。',
+      '- 零钱通：3.00',
+      '- 余额宝：<img src=x onerror=alert(1)>',
+      '',
+      '| 分类 | 金额 |',
+      '| --- | --- |',
+      '| 餐饮 | 88.00 |',
+    ].join('\n')
+    const blocks = parseMarkdown(src)
+    expect(blocks.map((b) => b.type)).toEqual(['heading', 'paragraph', 'list', 'table'])
+    const wrapper = mount(MarkdownBlocks, { props: { content: src } })
+    expect(wrapper.find('img').exists()).toBe(false)
+    expect(wrapper.find('table').text()).toContain('88.00')
+    expect(wrapper.text()).toContain('<img src=x onerror=alert(1)>')
+  })
+
+  it('渲染未配置引导、已记账撤销卡与待确认提案卡', async () => {
+    resetAgentState()
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input)
+        if (url.includes('/api/agent/config')) {
+          return new Response(
+            JSON.stringify({
+              configured: false,
+              base_url: '',
+              api_format: 'auto',
+              model: '',
+              has_key: false,
+              key_hint: '',
+              use_proxy: false,
+              write_mode: 'smart',
+              allow_local_llm: false,
+              proxy_default: 'http://127.0.0.1:7897',
+              updated_at: null,
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          )
+        }
+        return new Response(
+          JSON.stringify({
+            summary: '',
+            compaction_count: 0,
+            context_tokens: 1200,
+            context_limit: 200000,
+            updated_at: null,
+            messages: [
+              {
+                id: 1,
+                role: 'assistant',
+                content: '已处理以下财务事项：',
+                tool_steps: [{ name: 'record_transactions', label: '记录财务流水', ok: true }],
+                cards: [
+                  {
+                    type: 'transaction_recorded',
+                    ledger_id: 'l1',
+                    ledger_name: '日常账本',
+                    currency: 'CNY',
+                    transaction_id: 'tx1',
+                    kind: 'expense',
+                    kind_label: '支出',
+                    date: '2026-12-12',
+                    amount: '3.00',
+                    category_name: '水果',
+                    account_text: '零钱通',
+                    memo: '水果',
+                    status: 'active',
+                  },
+                  {
+                    type: 'pending_action',
+                    action_id: 'act1',
+                    action_type: 'reconcile_account_balance',
+                    status: 'pending',
+                    title: '待确认对账补差 · 零钱通',
+                    subtitle: '39.75 → 50.00（差额 +10.25 CNY）',
+                    details: ['目标账本：日常账本'],
+                  },
+                ],
+                created_at: '2026-12-12T10:00:00Z',
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }),
+    )
+
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/', component: { template: '<div />' } },
+        { path: '/transactions', component: { template: '<div />' } },
+        { path: '/agent', component: { template: '<div />' } },
+      ],
+    })
+    await router.push('/agent')
+    await router.isReady()
+
+    const wrapper = mount(AgentChat, { global: { plugins: [router] } })
+    await vi.waitFor(() => expect(agent.loaded).toBe(true))
+
+    expect(wrapper.find('.agent-setup-banner').exists()).toBe(true)
+    expect(wrapper.find('.agent-card-tx').text()).toContain('3.00')
+    expect(wrapper.find('.agent-card-tx').text()).toContain('一键撤销')
+    expect(wrapper.find('.agent-card-pending').text()).toContain('确认执行')
+    vi.unstubAllGlobals()
+  })
+})
