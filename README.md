@@ -57,24 +57,34 @@ docker compose exec -it api finance-admin user-create admin
 
 随后打开 **http://127.0.0.1:8000/** 即可登录使用。
 
-#### 线上 HTTPS 服务器部署
+#### 线上 VPS 部署（内置独立 Cloudflare Tunnel，免开公网端口）
 
-1. 复制环境变量模板并修改站点来源：
+推荐使用独立的 Cloudflare Tunnel 与宿主机其他服务完全解耦，无需在云防火墙额外放行 `8000` 端口：
+
+1. 在 [Cloudflare Zero Trust](https://one.dash.cloudflare.com/) → **Networks** → **Tunnels** 新建一个 Tunnel（`Cloudflared`），复制 **Tunnel Token**，并在 **Public Hostname** 添加路由：
+   - **Public Hostname**：`finance.你的域名`（与下方 `APP_ORIGIN` 严格一致）
+   - **Service URL**：`http://api:8000`
+2. 在 VPS 上拉取代码并配置 `.env`：
    ```bash
-   cp .env.example .env
+   git clone https://github.com/Voidkongbai/finance-manager.git
+   cd finance-manager
+   cp .env.example .env && chmod 600 .env
    ```
-   在 `.env` 中设置：
+   编辑 `.env`（轻量 2C1G 服务器建议直接使用 GHCR 预构建镜像，免本地编译前端）：
    ```env
    APP_MODE=production
-   APP_ORIGIN=https://你的域名
+   APP_ORIGIN=https://finance.你的域名
+   COMPOSE_PROFILES=tunnel
+   CF_TUNNEL_TOKEN=你的_Tunnel_Token
+   IMAGE_NAME=ghcr.io/voidkongbai/finance-manager:latest
    ```
-2. 启动容器（默认只监听宿主机 `127.0.0.1:8000`）：
+3. 拉取镜像并启动（`api` 与独立 `cloudflared` 容器自动联动，等待 `api` 健康后建立隧道）：
    ```bash
-   docker compose up -d --build
+   docker compose pull
+   docker compose up -d
    docker compose exec -it api finance-admin user-create admin
    ```
-3. 在宿主机前配置 **Nginx / Caddy / Cloudflare Tunnel** 终止 HTTPS，并把请求反代至 `http://127.0.0.1:8000`（需透传 `Host` 头，例如 Nginx 中设置 `proxy_set_header Host $host;`）。
-4. 若不想在服务器上本地构建，也可使用 GitHub Actions 自动发布的预构建多架构镜像（`linux/amd64`、`linux/arm64`）：在 `.env` 中取消注释 `IMAGE_NAME=ghcr.io/voidkongbai/finance-manager:latest`，然后运行 `docker compose pull && docker compose up -d`。
+4. 若你改用宿主机 **Nginx / Caddy** 终止 HTTPS（不启用 `tunnel` profile），只需保持 `COMPOSE_PROFILES` 注释，把 HTTPS 反代至 `http://127.0.0.1:8000` 并透传 `Host` 头（如 Nginx 设置 `proxy_set_header Host $host;`）。
 
 #### 容器日常运维命令
 
