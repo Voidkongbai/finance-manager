@@ -1,0 +1,20 @@
+# 仅打包构建前端与运行后端所需源码，严格排除本地数据库、密钥、备份与缓存。
+**
+!frontend/
+!frontend/package.json
+!frontend/package-lock.json
+!frontend/index.html
+!frontend/tsconfig.json
+!frontend/vite.config.ts
+!frontend/src/
+!frontend/src/**
+!frontend/tests/
+!frontend/tests/**
+!backend/
+!backend/requirements.lock
+!backend/src/
+!backend/src/finance_manager/
+!backend/src/finance_manager/**
+**/__pycache__/
+**/*.py[cod]
+backend/src/finance_manager/static/

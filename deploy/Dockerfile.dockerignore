@@ -7,10 +7,13 @@
 !frontend/vite.config.ts
 !frontend/src/
 !frontend/src/**
+!frontend/tests/
+!frontend/tests/**
 !backend/
 !backend/requirements.lock
 !backend/src/
 !backend/src/finance_manager/
 !backend/src/finance_manager/**
-backend/src/finance_manager/__pycache__/
+**/__pycache__/
+**/*.py[cod]
 backend/src/finance_manager/static/

@@ -39,10 +39,70 @@
 
 ## 快速开始
 
+### 方式一：Docker 一键部署（推荐）
+
+只需安装 **Docker** 与 **Docker Compose**，clone 后即可直接构建并启动完整前后端服务：
+
+```bash
+git clone https://github.com/Voidkongbai/finance-manager.git
+cd finance-manager
+docker compose up -d --build
+```
+
+首次启动后，交互式创建登录账号（密码 12–128 位，隐藏输入）：
+
+```bash
+docker compose exec -it api finance-admin user-create admin
+```
+
+随后打开 **http://127.0.0.1:8000/** 即可登录使用。
+
+#### 线上 HTTPS 服务器部署
+
+1. 复制环境变量模板并修改站点来源：
+   ```bash
+   cp .env.example .env
+   ```
+   在 `.env` 中设置：
+   ```env
+   APP_MODE=production
+   APP_ORIGIN=https://你的域名
+   ```
+2. 启动容器（默认只监听宿主机 `127.0.0.1:8000`）：
+   ```bash
+   docker compose up -d --build
+   docker compose exec -it api finance-admin user-create admin
+   ```
+3. 在宿主机前配置 **Nginx / Caddy / Cloudflare Tunnel** 终止 HTTPS，并把请求反代至 `http://127.0.0.1:8000`（需透传 `Host` 头，例如 Nginx 中设置 `proxy_set_header Host $host;`）。
+4. 若不想在服务器上本地构建，也可使用 GitHub Actions 自动发布的预构建多架构镜像（`linux/amd64`、`linux/arm64`）：在 `.env` 中取消注释 `IMAGE_NAME=ghcr.io/voidkongbai/finance-manager:latest`，然后运行 `docker compose pull && docker compose up -d`。
+
+#### 容器日常运维命令
+
+```bash
+# 查看健康状态与日志
+docker compose ps
+docker compose logs -f api
+
+# 在线一致性备份（保存到持久化卷 finance_backups）
+docker compose exec api finance-admin backup /app/backups/backup-$(date +%Y%m%d).sqlite3
+
+# 离线恢复（先停止应用，再恢复并重启）
+docker compose stop api
+docker compose run --rm --no-deps api finance-admin restore /app/backups/backup-20261214.sqlite3 --confirm-stopped
+docker compose up -d
+```
+
+> 数据持久化：容器采用只读根文件系统 + 非 root 用户（`10001:10001`）运行，数据分别保存在三个独立卷中：`finance_data`（SQLite 主库 `/app/data`）、`finance_backups`（备份 `/app/backups`）、`finance_runtime`（AI API Key 独立 `0600` 加密主密钥 `/app/runtime/.agent_master.key`）。
+
+---
+
+### 方式二：本机源码开发运行
+
 环境要求：**Python 3.13**、**Node.js 22.12+**、**npm**。
 
 ```bash
-cd /Users/void/Documents/Project/finance-manager
+git clone https://github.com/Voidkongbai/finance-manager.git
+cd finance-manager
 ./scripts/setup.sh
 ./scripts/manage.sh init
 ./scripts/manage.sh user-create void
@@ -106,7 +166,9 @@ cd /Users/void/Documents/Project/finance-manager
 | `frontend/` | Vue 3 + TypeScript + Vite 前端工程，按 `views / components / composables / api / types / utils` 拆分；构建产物输出至 `backend/src/finance_manager/static/` |
 | `scripts/` | 本地安装（`setup.sh`）、开发启动（`dev.sh`）、离线运维（`manage.sh`）、测试与打包脚本 |
 | `docs/` | [界面与业务口径](docs/UI.md)、[API 协议](docs/API.md)、[安全说明](docs/SECURITY.md)、[运维与备份恢复](docs/OPERATIONS.md)、[Excel 格式](docs/EXCEL.md)、[只读 API](docs/READ_API_V1.md) |
-| `deploy/` | 容器化配置模板（按需使用） |
+| `Dockerfile`、`docker-compose.yml`、`.env.example` | 根目录一键 Docker 构建与 Compose 部署配置（多阶段构建前端+后端、只读根文件系统、三卷分离） |
+| `.github/workflows/docker.yml` | GitHub Actions 自动构建、容器健康检查与多架构镜像（`amd64/arm64`）推送至 GHCR |
+| `deploy/` | 强制 HTTPS 生产模式容器模板 |
 | `data/`、`backups/`、`runtime/`、`.demo/` | 本机数据库、备份、运行密钥与演示资料，全部由 `.gitignore` 排除，不进入 Git |
 
 ---

@@ -3,23 +3,33 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile
-    image: finance-manager:0.2.0
+    image: ${IMAGE_NAME:-finance-manager:0.2.0}
     init: true
     restart: unless-stopped
     environment:
       APP_MODE: production
-      APP_ORIGIN: ${APP_ORIGIN:?未来生产部署须设置明确HTTPS站点来源}
+      APP_ORIGIN: ${APP_ORIGIN:?生产部署须在 .env 中设置明确 HTTPS 站点来源，例如 https://finance.example.com}
       DATABASE_PATH: /app/data/finance.sqlite3
+      AGENT_KEY_PATH: /app/runtime/.agent_master.key
+      AGENT_MASTER_KEY: ${AGENT_MASTER_KEY:-}
+      AGENT_PROXY_URL: ${AGENT_PROXY_URL:-}
+      ALLOW_LOCAL_LLM: ${ALLOW_LOCAL_LLM:-0}
+      TZ: ${TZ:-Asia/Shanghai}
     ports:
-      - "127.0.0.1:8000:8000"
+      - "${BIND_HOST:-127.0.0.1}:${HOST_PORT:-8000}:8000"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - finance_data:/app/data
       - finance_backups:/app/backups
+      - finance_runtime:/app/runtime
     read_only: true
     tmpfs:
       - /tmp:size=64m,mode=1777
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
+
 volumes:
   finance_data:
   finance_backups:
+  finance_runtime:
