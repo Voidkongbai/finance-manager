@@ -153,13 +153,15 @@ function openFullPage() {
 
     <div v-if="!agent.loading && !configured" class="agent-setup-banner">
       <div>
-        <strong>先连接你的 LLM 供应商</strong>
+        <strong>先在本地 .env 配置 LLM 供应商</strong>
         <p class="hint">
-          仅需填写 Base URL 与 API Key（服务端 AES-256-GCM
-          加密存储），即可使用口语速记、对账补差与财务分析。
+          请在项目根目录 <code>.env</code> 中填写 <code>LLM_BASE_URL</code>、<code
+            >LLM_API_KEY</code
+          >
+          与 <code>LLM_MODEL</code>，保存后自动生效。
         </p>
       </div>
-      <button type="button" @click="openAgentSettings('provider')">配置供应商</button>
+      <button type="button" @click="openAgentSettings('provider')">查看状态</button>
     </div>
 
     <AlertMessage :message="agent.error" />

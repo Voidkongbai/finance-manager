@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import StreamingResponse
-from pydantic import Field, SecretStr, field_validator
+from pydantic import Field, field_validator
 from starlette.concurrency import run_in_threadpool
 
 from . import agent_crypto, agent_llm, agent_prompts, agent_runtime, agent_tools, db
@@ -16,29 +16,13 @@ from .models import DomainError, Input, safe_text
 
 
 class AgentConfigIn(Input):
-    base_url: str = Field(min_length=1, max_length=500)
-    api_format: Literal["auto", "openai", "anthropic"] = "auto"
     model: str = Field(default="", max_length=200)
-    api_key: SecretStr | None = None
-    clear_key: bool = False
-    use_proxy: bool = False
     write_mode: Literal["smart", "confirm_all", "auto_all"] = "smart"
     context_limit: int = Field(default=200000, ge=16000, le=1000000)
 
 
-class ModelListIn(Input):
-    base_url: str | None = Field(default=None, max_length=500)
-    api_format: Literal["auto", "openai", "anthropic"] | None = None
-    api_key: SecretStr | None = None
-    use_proxy: bool | None = None
-
-
 class TestConnectionIn(Input):
-    base_url: str | None = Field(default=None, max_length=500)
-    api_format: Literal["auto", "openai", "anthropic"] | None = None
     model: str | None = Field(default=None, max_length=200)
-    api_key: SecretStr | None = None
-    use_proxy: bool | None = None
 
 
 class ChatIn(Input):
@@ -80,56 +64,44 @@ def router(path: str, authorize):
             return dict(row) if row else None
 
     def _public_config(row: dict | None) -> dict:
-        if not row:
-            return {
-                "configured": False,
-                "base_url": "",
-                "api_format": "auto",
-                "model": "",
-                "has_key": False,
-                "key_hint": "",
-                "use_proxy": False,
-                "write_mode": "smart",
-                "context_limit": agent_runtime.CONTEXT_LIMIT_TOKENS,
-                "allow_local_llm": agent_crypto.allow_local_llm(),
-                "proxy_default": agent_crypto.resolve_proxy_url(True),
-                "updated_at": None,
-            }
-        has_key = bool(row["key_nonce"] and row["key_ciphertext"])
+        env_cfg = agent_crypto.load_server_llm_defaults()
+        default_model = str(env_cfg["model"] or "")
+        custom_model = str(row["model"] or "").strip() if row else ""
+        effective_model = custom_model or default_model
+        use_proxy = bool(env_cfg["use_proxy"])
         return {
-            "configured": bool(row["base_url"] and row["model"] and has_key),
-            "base_url": row["base_url"],
-            "api_format": row["api_format"],
-            "model": row["model"],
-            "has_key": has_key,
-            "key_hint": row["key_hint"] if has_key else "",
-            "use_proxy": bool(row["use_proxy"]),
-            "write_mode": row["write_mode"],
-            "context_limit": int(row["context_limit"] or agent_runtime.CONTEXT_LIMIT_TOKENS),
+            "configured": bool(env_cfg["available"] and effective_model),
+            "env_ready": bool(env_cfg["available"]),
+            "config_error": str(env_cfg["error"] or ""),
+            "base_url": str(env_cfg["base_url"] or ""),
+            "api_format": str(env_cfg["api_format"] or "auto"),
+            "model": effective_model,
+            "default_model": default_model,
+            "has_key": bool(env_cfg["has_key"]),
+            "key_hint": str(env_cfg["key_hint"] or ""),
+            "use_proxy": use_proxy,
+            "write_mode": str(row["write_mode"]) if (row and row["write_mode"]) else "smart",
+            "context_limit": int(row["context_limit"] or agent_runtime.CONTEXT_LIMIT_TOKENS)
+            if row
+            else agent_runtime.CONTEXT_LIMIT_TOKENS,
             "allow_local_llm": agent_crypto.allow_local_llm(),
             "proxy_default": agent_crypto.resolve_proxy_url(True),
-            "updated_at": row["updated_at"],
+            "updated_at": row["updated_at"] if row else None,
         }
 
-    def _resolve_transient_credentials(user_id: str, base_url: str | None, api_key: SecretStr | None,
-                                       api_format: str | None, use_proxy: bool | None):
-        existing = _get_config_row(user_id)
-        final_use_proxy = bool(use_proxy) if use_proxy is not None else bool(existing["use_proxy"] if existing else False)
-        raw_url = (base_url or (existing["base_url"] if existing else "")).strip()
-        normalized_url, new_origin = agent_crypto.validate_provider_url(raw_url, use_proxy=final_use_proxy, resolve_dns=False)
-        final_format = api_format or (existing["api_format"] if existing else "auto")
-
-        supplied_key = api_key.get_secret_value().strip() if api_key else ""
-        if supplied_key:
-            final_key = supplied_key
-        else:
-            if not existing or not existing["key_ciphertext"]:
-                raise DomainError("请填写 API Key")
-            old_origin = agent_crypto.origin_of_url(existing["base_url"]) if existing["base_url"] else ""
-            if old_origin and old_origin != new_origin:
-                raise DomainError("更换接口域名时须重新填写 API Key，防止旧密钥发往新地址")
-            final_key = agent_crypto.decrypt_secret(path, user_id, existing["key_nonce"], existing["key_ciphertext"])
-        return normalized_url, final_key, final_format, final_use_proxy
+    def _require_env_credentials():
+        env_cfg = agent_crypto.load_server_llm_defaults()
+        if env_cfg["error"]:
+            raise DomainError(f".env 中的 LLM_BASE_URL 配置无效：{env_cfg['error']}", 400)
+        if not env_cfg["available"]:
+            raise DomainError("请先在本地 .env 文件中配置 LLM_BASE_URL 与 LLM_API_KEY", 400)
+        return (
+            str(env_cfg["base_url"]),
+            str(env_cfg["api_key"]),
+            str(env_cfg["api_format"]),
+            bool(env_cfg["use_proxy"]),
+            str(env_cfg["model"] or ""),
+        )
 
     @api.get("/config")
     def get_config(request: Request):
@@ -138,54 +110,31 @@ def router(path: str, authorize):
     @api.put("/config")
     def update_config(request: Request, data: AgentConfigIn):
         user_id = request.state.user["id"]
-        normalized_url, new_origin = agent_crypto.validate_provider_url(
-            data.base_url, use_proxy=data.use_proxy, resolve_dns=False
-        )
-        supplied_key = data.api_key.get_secret_value().strip() if data.api_key else ""
-        model_name = data.model.strip()
+        env_cfg = agent_crypto.load_server_llm_defaults()
+        default_model = str(env_cfg["model"] or "").strip()
+        requested_model = data.model.strip()
+        stored_model = "" if (not requested_model or requested_model == default_model) else requested_model
 
         with db.transaction(path) as c:
-            old = c.execute("SELECT * FROM agent_configs WHERE user_id=?", (user_id,)).fetchone()
-            old_has_key = bool(old and old["key_nonce"] and old["key_ciphertext"])
-            old_origin = agent_crypto.origin_of_url(old["base_url"]) if (old and old["base_url"]) else ""
-
-            if data.clear_key:
-                nonce, ciphertext, hint = None, None, ""
-            elif supplied_key:
-                nonce, ciphertext = agent_crypto.encrypt_secret(path, user_id, supplied_key)
-                hint = agent_crypto.mask_key(supplied_key)
-            else:
-                if old_has_key and old_origin and old_origin != new_origin:
-                    raise DomainError("更换接口域名时须重新填写 API Key（或勾选清除旧密钥），防止已存密钥发往新地址")
-                nonce = old["key_nonce"] if old else None
-                ciphertext = old["key_ciphertext"] if old else None
-                hint = old["key_hint"] if old else ""
-
             ts = db.now()
             c.execute(
                 """INSERT INTO agent_configs
                    (user_id,base_url,api_format,model,key_nonce,key_ciphertext,key_hint,use_proxy,write_mode,context_limit,updated_at)
-                   VALUES(?,?,?,?,?,?,?,?,?,?,?)
+                   VALUES(?, '', 'auto', ?, NULL, NULL, '', 0, ?, ?, ?)
                    ON CONFLICT(user_id) DO UPDATE SET
-                     base_url=excluded.base_url,
-                     api_format=excluded.api_format,
+                     base_url='',
+                     api_format='auto',
                      model=excluded.model,
-                     key_nonce=excluded.key_nonce,
-                     key_ciphertext=excluded.key_ciphertext,
-                     key_hint=excluded.key_hint,
-                     use_proxy=excluded.use_proxy,
+                     key_nonce=NULL,
+                     key_ciphertext=NULL,
+                     key_hint='',
+                     use_proxy=0,
                      write_mode=excluded.write_mode,
                      context_limit=excluded.context_limit,
                      updated_at=excluded.updated_at""",
                 (
                     user_id,
-                    normalized_url,
-                    data.api_format,
-                    model_name,
-                    nonce,
-                    ciphertext,
-                    hint,
-                    int(data.use_proxy),
+                    stored_model,
                     data.write_mode,
                     data.context_limit,
                     ts,
@@ -194,36 +143,22 @@ def router(path: str, authorize):
             saved = dict(c.execute("SELECT * FROM agent_configs WHERE user_id=?", (user_id,)).fetchone())
         return _public_config(saved)
 
-    @api.delete("/config/key")
-    def clear_config_key(request: Request):
-        user_id = request.state.user["id"]
-        with db.transaction(path) as c:
-            c.execute(
-                "UPDATE agent_configs SET key_nonce=NULL, key_ciphertext=NULL, key_hint='', updated_at=? WHERE user_id=?",
-                (db.now(), user_id),
-            )
-            row = c.execute("SELECT * FROM agent_configs WHERE user_id=?", (user_id,)).fetchone()
-        return _public_config(dict(row) if row else None)
-
     @api.post("/config/models")
-    async def fetch_models(request: Request, data: ModelListIn):
-        user_id = request.state.user["id"]
-        url, key, fmt, use_proxy = await run_in_threadpool(
-            _resolve_transient_credentials, user_id, data.base_url, data.api_key, data.api_format, data.use_proxy
-        )
+    async def fetch_models(request: Request):
+        url, key, fmt, use_proxy, _ = await run_in_threadpool(_require_env_credentials)
         models = await agent_llm.list_models(url, key, api_format=fmt, use_proxy=use_proxy)
         return {"models": models, "detected_format": agent_llm.detect_api_format(url, fmt)}
 
     @api.post("/config/test")
-    async def test_connection(request: Request, data: TestConnectionIn):
+    async def test_connection(request: Request, data: TestConnectionIn | None = None):
         user_id = request.state.user["id"]
-        url, key, fmt, use_proxy = await run_in_threadpool(
-            _resolve_transient_credentials, user_id, data.base_url, data.api_key, data.api_format, data.use_proxy
-        )
+        url, key, fmt, use_proxy, default_model = await run_in_threadpool(_require_env_credentials)
         existing = await run_in_threadpool(_get_config_row, user_id)
-        model = (data.model or (existing["model"] if existing else "")).strip()
+        requested = (data.model if data and data.model else "").strip()
+        saved_model = str(existing["model"] or "").strip() if existing else ""
+        model = requested or saved_model or default_model
         if not model:
-            raise DomainError("请填写或选择要测试的模型名称")
+            raise DomainError("请在 .env（LLM_MODEL）或设置中指定要测试的模型名称")
         res = await agent_llm.complete_text(
             base_url=url,
             api_key=key,

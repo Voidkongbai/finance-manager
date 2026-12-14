@@ -116,19 +116,30 @@ def _user_context_limit(c, user_id: str) -> int:
 
 
 def load_decrypted_config(db_path: str, user_id: str) -> dict[str, Any]:
+    env_cfg = agent_crypto.load_server_llm_defaults()
+    if env_cfg["error"]:
+        raise DomainError(f".env 中的 LLM_BASE_URL 配置无效：{env_cfg['error']}", 400)
+    if not env_cfg["available"]:
+        raise DomainError("请先在本地 .env 文件中配置 LLM_BASE_URL、LLM_API_KEY 与 LLM_MODEL", 400)
+
     with db.reading(db_path) as c:
-        row = c.execute("SELECT * FROM agent_configs WHERE user_id=?", (user_id,)).fetchone()
-    if row is None or not row["base_url"] or not row["model"]:
-        raise DomainError("请先点击右上角「设置」配置 LLM 接口地址、API Key 和模型名称", 400)
-    api_key = agent_crypto.decrypt_secret(db_path, user_id, row["key_nonce"], row["key_ciphertext"])
+        row = c.execute(
+            "SELECT model,write_mode,context_limit FROM agent_configs WHERE user_id=?",
+            (user_id,),
+        ).fetchone()
+
+    model_name = ((row["model"] if row else "") or str(env_cfg["model"])).strip()
+    if not model_name:
+        raise DomainError("请在本地 .env（LLM_MODEL）或设置中指定模型名称", 400)
+
     return {
-        "base_url": row["base_url"],
-        "api_format": row["api_format"],
-        "model": row["model"],
-        "api_key": api_key,
-        "use_proxy": bool(row["use_proxy"]),
-        "write_mode": row["write_mode"],
-        "context_limit": int(row["context_limit"] or CONTEXT_LIMIT_TOKENS),
+        "base_url": str(env_cfg["base_url"]),
+        "api_format": str(env_cfg["api_format"]),
+        "model": model_name,
+        "api_key": str(env_cfg["api_key"]),
+        "use_proxy": bool(env_cfg["use_proxy"]),
+        "write_mode": str(row["write_mode"]) if (row and row["write_mode"]) else "smart",
+        "context_limit": int(row["context_limit"] or CONTEXT_LIMIT_TOKENS) if row else CONTEXT_LIMIT_TOKENS,
     }
 
 

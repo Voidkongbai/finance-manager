@@ -11,8 +11,11 @@ services:
       APP_MODE: ${APP_MODE:-development}
       APP_ORIGIN: ${APP_ORIGIN:-http://127.0.0.1:8000}
       DATABASE_PATH: /app/data/finance.sqlite3
-      AGENT_KEY_PATH: /app/runtime/.agent_master.key
-      AGENT_MASTER_KEY: ${AGENT_MASTER_KEY:-}
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+      LLM_API_FORMAT: ${LLM_API_FORMAT:-auto}
+      LLM_USE_PROXY: ${LLM_USE_PROXY:-0}
       AGENT_PROXY_URL: ${AGENT_PROXY_URL:-}
       ALLOW_LOCAL_LLM: ${ALLOW_LOCAL_LLM:-0}
       TZ: ${TZ:-Asia/Shanghai}

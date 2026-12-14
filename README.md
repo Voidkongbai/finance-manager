@@ -21,7 +21,7 @@
 - **Excel 往返**：支持模板与示例下载、先 dry-run 预览校验后整批原子导入，以及完整账本导出。
 
 ### 3. 内置 AI 财务助手（Agent）
-- **自配 LLM 供应商**：用户在「设置 → 模型供应商」填入 `Base URL` 与 `API Key` 即可拉取模型列表、测试连接并切换模型；服务端自动适配 **OpenAI 兼容接口**（DeepSeek、千问、OpenRouter、中转站等）与 **Anthropic `/v1/messages`**，支持按需启用服务端代理。
+- **本地 `.env` 统一托管 LLM 供应商**：所有 `LLM_BASE_URL`、`LLM_API_KEY`、`LLM_MODEL`、`LLM_API_FORMAT` 与代理配置均由本地 `.env`（或进程环境变量）管理，**网页端不提供修改接口地址和 API Key 的入口，也不向数据库持久化任何 API Key**；本机运行时修改 `.env` 立即生效，前端仅展示脱敏尾号（如 `sk-••••uRew`）并支持一键拉取模型、切换当前模型与测试连接。服务端自动适配 **OpenAI 兼容接口**（DeepSeek、千问、OpenRouter、中转站等）与 **Anthropic `/v1/messages`**。
 - **12 个财务领域 Tools**：
   - 查账与分析：`get_workspace_context`（账本/账户/分类词典与余额）、`search_transactions`（含备注与金额区间检索）、`analyze_finances`（整数分精确统计与环比上期涨跌幅）、`inspect_recurring_and_assets`（周期账单与实物资产）。
   - 记账与管理：`record_transactions`（单/批量录入）、`reconcile_account_balance`（**一键对账补差**，输入实际余额自动算差额对齐账面）、`modify_or_void_transaction`、`manage_taxonomy`、`manage_recurring_bill`、`manage_physical_asset`。
@@ -140,31 +140,34 @@ cd finance-manager
 
 ---
 
-## 安全架构与凭据保护
+## 安全架构与定位说明
 
-- **认证与会话**：密码使用 `argon2-cffi`（Argon2id，64 MiB、3 passes）；登录签发 72 小时 `HttpOnly + SameSite=Strict` 会话 Cookie（HTTPS 生产环境自动启用 `Secure` 与 `__Host-` 前缀），数据库仅存 SHA-256 摘要；所有写操作校验会话绑定 `X-CSRF-Token`、精确 `Origin` 与 `Host`；登录具备数据库持久限流。
+项目定位于**纯本地私有财务系统**：数据与 LLM API Key 全部留在本地机器上，通过第一层账号密码登录 + CSRF/Origin/Host 校验防止经由 Cloudflare Tunnel 暴露公网时被他人滥用。
+
+- **认证与会话**：密码使用 `argon2-cffi`（Argon2id，64 MiB、3 passes）；无公开注册入口，账号仅由离线终端创建；登录签发 72 小时 `HttpOnly + SameSite=Strict` 会话 Cookie（HTTPS 自动启用 `Secure` 与 `__Host-` 前缀），数据库仅存 SHA-256 摘要；所有写操作校验会话绑定 `X-CSRF-Token`、精确 `Origin` 与 `Host`；登录具备数据库持久限流。
 - **前端内容安全**：全站执行严格 CSP（`script-src 'self'; style-src 'self'; connect-src 'self'`），前端使用自研 AST 块级 Markdown 渲染组件，**零 `v-html`、零内联样式**。
-- **LLM API Key 五层防护**：
-  1. 前端单向写入，查询接口仅返回脱敏尾号（如 `sk-••••uRew`），`localStorage` 零密钥；
-  2. 服务端使用 `cryptography`（`AES-256-GCM`）绑定 `user_id` 作为 AAD 加密落库，主密钥默认独立存放在 `0600` 权限文件（与 `.sqlite3` 备份物理分离）或经环境变量注入；
-  3. **防改 URL 偷 Key**：更换 `Base URL` 域名时后端强制要求重新填写 API Key，拒绝将旧 Key 发往新地址；
-  4. **防 SSRF 与重定向泄密**：默认强制 `https://`、拦截私网/回环/云元数据 IP、HTTP 客户端禁用跨站重定向（`follow_redirects=False`）；
-  5. 备份恢复、离线重置密码或禁用账号时自动清除已存密钥密文。
+- **LLM 凭据本地零暴露**：
+  1. API Key、Base URL 与代理设置完全收口到本地 `.env` 文件（`.gitignore` / `.dockerignore` 严格排除），前端页面移除所有 URL 与 Key 编辑入口，数据库零密钥存储；
+  2. 接口响应仅返回脱敏尾号（如 `sk-••••uRew`），`localStorage` 零密钥；
+  3. 服务端保留 SSRF 防护与重定向拦截（默认强制 `https://`、拦截私网/回环/云元数据 IP、`follow_redirects=False`、异常信息自动脱敏）。
 - **只读 API v1**：支持离线按账本签发与吊销 256 位只读令牌，详参 [docs/READ_API_V1.md](docs/READ_API_V1.md)。
 
 ---
 
-## 环境变量配置
+## 环境变量配置（`.env`）
 
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
-| `APP_MODE` | `development` | `development` 或 `production`（生产要求 `APP_ORIGIN` 为 HTTPS） |
+| `LLM_BASE_URL` | *(空)* | AI 助手上游接口地址（如 `https://api.deepseek.com/v1`） |
+| `LLM_API_KEY` | *(空)* | AI 助手 API Key（仅本地 `.env` 读取，绝不入库或回显明文） |
+| `LLM_MODEL` | *(空)* | 默认模型名称（如 `deepseek-chat`），网页端可在同供应商下切换 |
+| `LLM_API_FORMAT` | `auto` | 接口协议：`auto`（自动识别）/ `openai` / `anthropic` |
+| `LLM_USE_PROXY` | `0` | 设为 `1` 时经 `AGENT_PROXY_URL` 访问海外模型供应商 |
+| `AGENT_PROXY_URL` | `http://127.0.0.1:7897` | 开启 `LLM_USE_PROXY=1` 时使用的代理地址（亦可读取 `HTTPS_PROXY`） |
+| `ALLOW_LOCAL_LLM` | `0` | 设为 `1` 时允许 Agent 连接本机回环地址（如本地 Ollama） |
+| `APP_MODE` | `development` | `development` 或 `production`（生产/Tunnel 要求 `APP_ORIGIN` 为 HTTPS） |
 | `APP_ORIGIN` | `http://127.0.0.1:8000` | 唯一可信站点来源，用于精确校验 `Host` 与 `Origin` |
 | `DATABASE_PATH` | `data/finance.sqlite3` | SQLite 数据库路径；升级前自动生成 `pre-migrate-*.sqlite3` 备份 |
-| `AGENT_MASTER_KEY` | 自动生成本地 `0600` 密钥文件 | 可选：32 字节 base64url 或 64 位十六进制主密钥（用于加密 LLM API Key） |
-| `AGENT_KEY_PATH` | `runtime/.agent_master.key` | 可选：自定义本地主密钥文件路径 |
-| `AGENT_PROXY_URL` | `http://127.0.0.1:7897` | 开启「启用服务端代理」时使用的代理地址（亦可读取 `HTTPS_PROXY`） |
-| `ALLOW_LOCAL_LLM` | 未开启（`0`） | 设为 `1` 时允许 Agent 连接本机回环地址（如本地 Ollama） |
 
 ---
 

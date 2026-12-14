@@ -4,9 +4,12 @@ export type MemoryCategory = 'habit' | 'mapping' | 'budget' | 'note'
 
 export interface AgentConfig {
   configured: boolean
+  env_ready: boolean
+  config_error: string
   base_url: string
   api_format: ApiFormat
   model: string
+  default_model: string
   has_key: boolean
   key_hint: string
   use_proxy: boolean

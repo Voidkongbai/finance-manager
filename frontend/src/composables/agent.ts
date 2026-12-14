@@ -133,74 +133,42 @@ export function openAgentSettings(
   if (tab === 'skills') void loadSkills().catch(() => {})
 }
 
+export async function loadConfig() {
+  const cfg = await request<AgentConfig>('/api/agent/config')
+  agent.config = cfg
+  agent.contextLimit = cfg.context_limit || 200000
+  return cfg
+}
+
 export async function saveConfig(payload: {
-  base_url: string
-  api_format: ApiFormat
   model: string
-  api_key?: string
-  clear_key?: boolean
-  use_proxy: boolean
   write_mode: WriteMode
   context_limit: number
 }) {
-  const body: Record<string, unknown> = {
-    base_url: payload.base_url.trim(),
-    api_format: payload.api_format,
-    model: payload.model.trim(),
-    use_proxy: payload.use_proxy,
-    write_mode: payload.write_mode,
-    context_limit: Math.round(payload.context_limit),
-    clear_key: Boolean(payload.clear_key),
-  }
-  if (payload.api_key && payload.api_key.trim()) {
-    body.api_key = payload.api_key.trim()
-  }
   const updated = await request<AgentConfig>('/api/agent/config', {
     method: 'PUT',
-    json: body,
+    json: {
+      model: payload.model.trim(),
+      write_mode: payload.write_mode,
+      context_limit: Math.round(payload.context_limit),
+    },
   })
   agent.config = updated
   agent.contextLimit = updated.context_limit || 200000
   return updated
 }
 
-export async function clearStoredKey() {
-  const updated = await request<AgentConfig>('/api/agent/config/key', { method: 'DELETE' })
-  agent.config = updated
-  return updated
-}
-
-export async function fetchProviderModels(payload: {
-  base_url?: string
-  api_format?: ApiFormat
-  api_key?: string
-  use_proxy?: boolean
-}) {
-  const body: Record<string, unknown> = {}
-  if (payload.base_url?.trim()) body.base_url = payload.base_url.trim()
-  if (payload.api_format) body.api_format = payload.api_format
-  if (payload.api_key?.trim()) body.api_key = payload.api_key.trim()
-  if (payload.use_proxy !== undefined) body.use_proxy = payload.use_proxy
+export async function fetchProviderModels() {
   return request<{ models: string[]; detected_format: string }>('/api/agent/config/models', {
     method: 'POST',
-    json: body,
+    json: {},
     timeoutMs: 30000,
   })
 }
 
-export async function testProviderConnection(payload: {
-  base_url?: string
-  api_format?: ApiFormat
-  model?: string
-  api_key?: string
-  use_proxy?: boolean
-}) {
+export async function testProviderConnection(payload?: { model?: string }) {
   const body: Record<string, unknown> = {}
-  if (payload.base_url?.trim()) body.base_url = payload.base_url.trim()
-  if (payload.api_format) body.api_format = payload.api_format
-  if (payload.model?.trim()) body.model = payload.model.trim()
-  if (payload.api_key?.trim()) body.api_key = payload.api_key.trim()
-  if (payload.use_proxy !== undefined) body.use_proxy = payload.use_proxy
+  if (payload?.model?.trim()) body.model = payload.model.trim()
   return request<{ ok: boolean; model: string; detected_format: string; reply: string }>(
     '/api/agent/config/test',
     {

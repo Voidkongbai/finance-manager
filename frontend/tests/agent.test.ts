@@ -4,6 +4,7 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import { parseMarkdown } from '../src/utils/markdown'
 import MarkdownBlocks from '../src/components/MarkdownBlocks.vue'
 import AgentChat from '../src/components/AgentChat.vue'
+import AgentSettingsModal from '../src/components/AgentSettingsModal.vue'
 import { agent, resetAgentState } from '../src/composables/agent'
 
 describe('Agent Markdown 与交互卡片', () => {
@@ -36,13 +37,17 @@ describe('Agent Markdown 与交互卡片', () => {
           return new Response(
             JSON.stringify({
               configured: false,
+              env_ready: false,
+              config_error: '',
               base_url: '',
               api_format: 'auto',
               model: '',
+              default_model: '',
               has_key: false,
               key_hint: '',
               use_proxy: false,
               write_mode: 'smart',
+              context_limit: 200000,
               allow_local_llm: false,
               proxy_default: 'http://127.0.0.1:7897',
               updated_at: null,
@@ -116,6 +121,71 @@ describe('Agent Markdown 与交互卡片', () => {
     expect(wrapper.find('.agent-card-tx').text()).toContain('3.00')
     expect(wrapper.find('.agent-card-tx').text()).toContain('一键撤销')
     expect(wrapper.find('.agent-card-pending').text()).toContain('确认执行')
+    vi.unstubAllGlobals()
+  })
+
+  it('设置弹窗由本地 .env 托管，不渲染接口地址与 API Key 输入框', async () => {
+    resetAgentState()
+    if (!HTMLDialogElement.prototype.showModal) {
+      HTMLDialogElement.prototype.showModal = function () {
+        this.setAttribute('open', '')
+      }
+    }
+    if (!HTMLDialogElement.prototype.close) {
+      HTMLDialogElement.prototype.close = function () {
+        this.removeAttribute('open')
+      }
+    }
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              configured: true,
+              env_ready: true,
+              config_error: '',
+              base_url: 'https://api.deepseek.com/v1',
+              api_format: 'openai',
+              model: 'deepseek-chat',
+              default_model: 'deepseek-chat',
+              has_key: true,
+              key_hint: 'sk-••••9876',
+              use_proxy: false,
+              write_mode: 'smart',
+              context_limit: 200000,
+              allow_local_llm: false,
+              proxy_default: 'http://127.0.0.1:7897',
+              updated_at: null,
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          ),
+      ),
+    )
+    agent.settingsOpen = true
+    agent.settingsTab = 'provider'
+    agent.config = {
+      configured: true,
+      env_ready: true,
+      config_error: '',
+      base_url: 'https://api.deepseek.com/v1',
+      api_format: 'openai',
+      model: 'deepseek-chat',
+      default_model: 'deepseek-chat',
+      has_key: true,
+      key_hint: 'sk-••••9876',
+      use_proxy: false,
+      write_mode: 'smart',
+      context_limit: 200000,
+      allow_local_llm: false,
+      proxy_default: 'http://127.0.0.1:7897',
+      updated_at: null,
+    }
+    const wrapper = mount(AgentSettingsModal)
+    expect(wrapper.find('input[name="base_url"]').exists()).toBe(false)
+    expect(wrapper.find('input[name="api_key"]').exists()).toBe(false)
+    expect(wrapper.text()).toContain('https://api.deepseek.com/v1')
+    expect(wrapper.text()).toContain('sk-••••9876')
     vi.unstubAllGlobals()
   })
 })

@@ -10,8 +10,11 @@ services:
       APP_MODE: production
       APP_ORIGIN: ${APP_ORIGIN:?生产部署须在 .env 中设置明确 HTTPS 站点来源，例如 https://finance.example.com}
       DATABASE_PATH: /app/data/finance.sqlite3
-      AGENT_KEY_PATH: /app/runtime/.agent_master.key
-      AGENT_MASTER_KEY: ${AGENT_MASTER_KEY:-}
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+      LLM_API_FORMAT: ${LLM_API_FORMAT:-auto}
+      LLM_USE_PROXY: ${LLM_USE_PROXY:-0}
       AGENT_PROXY_URL: ${AGENT_PROXY_URL:-}
       ALLOW_LOCAL_LLM: ${ALLOW_LOCAL_LLM:-0}
       TZ: ${TZ:-Asia/Shanghai}

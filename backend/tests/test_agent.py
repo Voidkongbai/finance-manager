@@ -7,8 +7,19 @@ import secrets
 from fastapi.testclient import TestClient
 import pytest
 
-from finance_manager import admin, agent_crypto, agent_llm, agent_runtime, agent_tools, db, security
+from finance_manager import agent_crypto, agent_llm, agent_runtime, agent_tools, db, security
 from finance_manager.api import create_app
+
+
+@pytest.fixture(autouse=True)
+def _isolate_env(tmp_path, monkeypatch):
+    monkeypatch.setenv("ENV_FILE", str(tmp_path / "isolated.env"))
+    for key in ("LLM_BASE_URL", "LLM_API_KEY", "LLM_MODEL", "LLM_API_FORMAT", "LLM_USE_PROXY", "ALLOW_LOCAL_LLM", "AGENT_PROXY_URL"):
+        monkeypatch.delenv(key, raising=False)
+
+
+def _write_env(tmp_path, lines: list[str]) -> None:
+    (tmp_path / "isolated.env").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def _make_client(tmp_path, name="agent.sqlite3"):
@@ -57,13 +68,28 @@ def _seed_user_ledger(path: str, client: TestClient, username: str = "void_agent
     return {"user_id": uid, "password": password, "csrf": csrf, "headers": h, "ledger": ledger, "account": acc, "exp_cat": exp_cat, "inc_cat": inc_cat}
 
 
-def test_api_key_encryption_domain_binding_ssrf_and_lifecycle(tmp_path, monkeypatch):
+def test_env_only_llm_config_ssrf_and_no_web_key_input(tmp_path, monkeypatch):
     path, client = _make_client(tmp_path)
     with client:
         data = _seed_user_ledger(path, client)
         h = data["headers"]
 
-        # 1. SSRF 与非 HTTPS 地址全部被拦截
+        # 1. 未配置 .env 时返回待配置状态
+        init_cfg = client.get("/api/agent/config")
+        assert init_cfg.status_code == 200
+        assert init_cfg.json()["configured"] is False
+        assert init_cfg.json()["env_ready"] is False
+
+        # 2. 网页端不允许传入 base_url 或 api_key，已移除 Key 删除入口
+        reject_url = client.put(
+            "/api/agent/config",
+            json={"base_url": "https://evil.example.com/v1", "api_key": "sk-evil", "model": "m", "write_mode": "smart"},
+            headers=h,
+        )
+        assert reject_url.status_code == 422
+        assert client.delete("/api/agent/config/key", headers=h).status_code in (404, 405)
+
+        # 3. .env 中配置 SSRF 或非 HTTPS 地址会被自动拦截并暴露可读错误
         for bad_url in (
             "http://api.openai.com/v1",
             "http://127.0.0.1:8080/v1",
@@ -72,83 +98,80 @@ def test_api_key_encryption_domain_binding_ssrf_and_lifecycle(tmp_path, monkeypa
             "https://192.168.1.10/v1",
             "https://localhost/v1",
         ):
-            r = client.put(
-                "/api/agent/config",
-                json={"base_url": bad_url, "api_format": "auto", "model": "m", "api_key": "sk-test123456"},
-                headers=h,
-            )
-            assert r.status_code == 422, f"{bad_url} should be blocked, got {r.status_code}: {r.text}"
+            _write_env(tmp_path, [f"LLM_BASE_URL={bad_url}", "LLM_API_KEY=sk-test123456", "LLM_MODEL=m"])
+            res = client.get("/api/agent/config")
+            assert res.status_code == 200
+            body = res.json()
+            assert body["env_ready"] is False, f"{bad_url} should be blocked"
+            assert body["config_error"], f"{bad_url} should report config_error"
 
-        # 2. 保存合法配置，数据库内绝不存明文且查询仅回显掩码
+        # 4. 本地 .env 填写合法供应商后实时生效（无需重启），且仅回显脱敏尾号、绝不入库
         secret_key = "sk-live-supersecret9876"
-        saved = client.put(
-            "/api/agent/config",
-            json={
-                "base_url": "https://api.deepseek.com/v1",
-                "api_format": "auto",
-                "model": "deepseek-chat",
-                "api_key": secret_key,
-                "use_proxy": True,
-                "write_mode": "smart",
-            },
-            headers=h,
+        _write_env(
+            tmp_path,
+            [
+                "# 本地 LLM 配置",
+                'LLM_BASE_URL="https://api.deepseek.com/v1"',
+                f"LLM_API_KEY={secret_key}  # 行尾注释",
+                "LLM_MODEL=deepseek-chat",
+                "LLM_API_FORMAT=openai",
+                "LLM_USE_PROXY=1",
+            ],
         )
-        assert saved.status_code == 200, saved.text
-        pub = saved.json()
+        cfg_res = client.get("/api/agent/config")
+        assert cfg_res.status_code == 200
+        pub = cfg_res.json()
         assert pub["configured"] is True
+        assert pub["env_ready"] is True
+        assert pub["base_url"] == "https://api.deepseek.com/v1"
+        assert pub["model"] == "deepseek-chat"
+        assert pub["default_model"] == "deepseek-chat"
         assert pub["has_key"] is True
         assert pub["key_hint"] == "sk-••••9876"
+        assert pub["use_proxy"] is True
+        assert secret_key not in cfg_res.text
+
+        # 网页仅可保存模型覆盖、写模式与压缩阈值，数据库不留密钥与 URL
+        saved = client.put(
+            "/api/agent/config",
+            json={"model": "deepseek-reasoner", "write_mode": "confirm_all", "context_limit": 128000},
+            headers=h,
+        )
+        assert saved.status_code == 200
+        assert saved.json()["model"] == "deepseek-reasoner"
+        assert saved.json()["write_mode"] == "confirm_all"
+        assert saved.json()["context_limit"] == 128000
         assert secret_key not in saved.text
 
         with db.reading(path) as c:
             row = c.execute("SELECT * FROM agent_configs WHERE user_id=?", (data["user_id"],)).fetchone()
-            assert row["key_nonce"] is not None and row["key_ciphertext"] is not None
-            assert secret_key.encode() not in bytes(row["key_ciphertext"])
-            # AAD 绑定 user_id：其他用户无法解出该密文
-            with pytest.raises(Exception):
-                agent_crypto.decrypt_secret(path, "another-user-id", row["key_nonce"], row["key_ciphertext"])
+            assert row["base_url"] == ""
+            assert row["key_nonce"] is None and row["key_ciphertext"] is None and row["key_hint"] == ""
 
-        # 3. 更换域名而不重新提交 API Key 必须被拒绝（防改 URL 偷 Key）
-        exfil = client.put(
+        # 5. 允许本地 LLM 开关在 .env 中生效并放行本机回环
+        _write_env(
+            tmp_path,
+            [
+                "ALLOW_LOCAL_LLM=1",
+                "LLM_BASE_URL=http://127.0.0.1:11434/v1",
+                "LLM_API_KEY=ollama-local",
+                "LLM_MODEL=qwen3",
+            ],
+        )
+        local_cfg = client.get("/api/agent/config").json()
+        assert local_cfg["env_ready"] is True
+        assert local_cfg["base_url"] == "http://127.0.0.1:11434/v1"
+
+        # 6. 进程环境变量优先于 .env 文件
+        monkeypatch.setenv("LLM_MODEL", "env-priority-model")
+        # 清空模型覆盖以跟随默认
+        cleared = client.put(
             "/api/agent/config",
-            json={
-                "base_url": "https://evil.example.com/v1",
-                "api_format": "auto",
-                "model": "deepseek-chat",
-                "use_proxy": True,
-                "write_mode": "smart",
-            },
+            json={"model": "", "write_mode": "smart", "context_limit": 200000},
             headers=h,
         )
-        assert exfil.status_code == 422
-        assert "重新填写 API Key" in exfil.json()["detail"]
-
-        # 模型拉取同样禁止跨域名复用旧 Key
-        exfil_models = client.post(
-            "/api/agent/config/models",
-            json={"base_url": "https://evil.example.com/v1"},
-            headers=h,
-        )
-        assert exfil_models.status_code == 422
-
-        # 4. 允许本地 LLM 环境变量开关放行本机回环
-        monkeypatch.setenv("ALLOW_LOCAL_LLM", "1")
-        url, _ = agent_crypto.validate_provider_url("http://127.0.0.1:11434/v1")
-        assert url == "http://127.0.0.1:11434/v1"
-
-        # 5. 备份恢复与离线重置密码联动清除已存加密密钥
-        backup_file = str(tmp_path / "snap.sqlite3")
-        db.backup(path, backup_file)
-        security.reset_password(path, "void_agent", secrets.token_urlsafe(24))
-        with db.reading(path) as c:
-            row = c.execute("SELECT key_ciphertext, key_hint FROM agent_configs WHERE user_id=?", (data["user_id"],)).fetchone()
-            assert row["key_ciphertext"] is None and row["key_hint"] == ""
-
-    # 恢复备份也清除恢复库里的密文
-    admin.restore(path, backup_file)
-    with db.reading(path) as c:
-        row = c.execute("SELECT key_ciphertext, key_hint FROM agent_configs WHERE user_id=?", (data["user_id"],)).fetchone()
-        assert row["key_ciphertext"] is None and row["key_hint"] == ""
+        assert cleared.status_code == 200
+        assert cleared.json()["model"] == "env-priority-model"
 
 
 def test_tools_smart_mode_reconciliation_analysis_and_isolation(tmp_path):
@@ -279,17 +302,19 @@ def test_chat_sse_tool_loop_memories_skills_and_200k_compaction(tmp_path, monkey
         acc_id = u1["account"]["id"]
         exp_cat_id = u1["exp_cat"]["id"]
 
-        # 保存模型配置
+        # 在 .env 配置模型供应商，网页仅调整运行策略
+        _write_env(
+            tmp_path,
+            [
+                "LLM_BASE_URL=https://api.openai.com/v1",
+                "LLM_API_FORMAT=openai",
+                "LLM_MODEL=gpt-4.1-mini",
+                "LLM_API_KEY=sk-mock-key-123456",
+            ],
+        )
         r = client.put(
             "/api/agent/config",
-            json={
-                "base_url": "https://api.openai.com/v1",
-                "api_format": "openai",
-                "model": "gpt-4.1-mini",
-                "api_key": "sk-mock-key-123456",
-                "use_proxy": False,
-                "write_mode": "smart",
-            },
+            json={"model": "gpt-4.1-mini", "write_mode": "smart", "context_limit": 200000},
             headers=h,
         )
         assert r.status_code == 200
@@ -433,16 +458,14 @@ def test_prompt_cache_prefix_stability_across_ledger_switch(tmp_path, monkeypatc
         lid1 = u1["ledger"]["id"]
         lid2 = client.post("/api/ledgers", json={"name": "学习账本", "currency": "CNY"}, headers=h).json()["id"]
 
-        client.put(
-            "/api/agent/config",
-            json={
-                "base_url": "https://api.openai.com/v1",
-                "api_format": "openai",
-                "model": "gpt-4.1-mini",
-                "api_key": "sk-mock-cache-123456",
-                "write_mode": "smart",
-            },
-            headers=h,
+        _write_env(
+            tmp_path,
+            [
+                "LLM_BASE_URL=https://api.openai.com/v1",
+                "LLM_API_FORMAT=openai",
+                "LLM_MODEL=gpt-4.1-mini",
+                "LLM_API_KEY=sk-mock-cache-123456",
+            ],
         )
 
         captured: list[dict] = []
@@ -489,13 +512,19 @@ def test_custom_context_limit_triggers_auto_compaction(tmp_path, monkeypatch):
         h = u1["headers"]
         lid = u1["ledger"]["id"]
 
+        _write_env(
+            tmp_path,
+            [
+                "LLM_BASE_URL=https://api.openai.com/v1",
+                "LLM_API_FORMAT=openai",
+                "LLM_MODEL=deepseek-chat",
+                "LLM_API_KEY=sk-custom-limit-1234",
+            ],
+        )
         res = client.put(
             "/api/agent/config",
             json={
-                "base_url": "https://api.openai.com/v1",
-                "api_format": "openai",
                 "model": "deepseek-chat",
-                "api_key": "sk-custom-limit-1234",
                 "write_mode": "smart",
                 "context_limit": 64000,
             },

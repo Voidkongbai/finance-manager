@@ -4,12 +4,12 @@ import { readable } from '../api/client'
 import {
   addMemory,
   agent,
-  clearStoredKey,
   compactConversation,
   deleteCustomSkill,
   deleteMemory,
   fetchProviderModels,
   formatTokenCount,
+  loadConfig,
   loadMemories,
   loadSkills,
   resetConversation,
@@ -17,21 +17,18 @@ import {
   saveCustomSkill,
   testProviderConnection,
 } from '../composables/agent'
-import type { AgentSkill, ApiFormat, MemoryCategory, WriteMode } from '../types/agent'
+import type { AgentSkill, MemoryCategory, WriteMode } from '../types/agent'
 import AlertMessage from './AlertMessage.vue'
 import ModalPanel from './ModalPanel.vue'
 
-const baseUrl = ref('')
-const apiFormat = ref<ApiFormat>('auto')
 const model = ref('')
-const apiKey = ref('')
-const useProxy = ref(false)
 const writeMode = ref<WriteMode>('smart')
 const contextLimitK = ref(200)
 const limitPresetsK = [64, 100, 128, 200, 400]
 
 const availableModels = ref<string[]>([])
 const saving = ref(false)
+const refreshingEnv = ref(false)
 const fetchingModels = ref(false)
 const testing = ref(false)
 const modalError = ref('')
@@ -65,11 +62,7 @@ const contextPercent = computed(() =>
 function syncFromConfig() {
   const cfg = agent.config
   if (!cfg) return
-  baseUrl.value = cfg.base_url
-  apiFormat.value = cfg.api_format
   model.value = cfg.model
-  apiKey.value = ''
-  useProxy.value = cfg.use_proxy
   writeMode.value = cfg.write_mode
   contextLimitK.value = Math.max(
     16,
@@ -84,6 +77,9 @@ watch(
       modalError.value = ''
       modalNotice.value = ''
       syncFromConfig()
+      void loadConfig()
+        .then(() => syncFromConfig())
+        .catch(() => {})
       if (agent.settingsTab === 'memories') void loadMemories().catch(() => {})
       if (agent.settingsTab === 'skills') void loadSkills().catch(() => {})
     }
@@ -105,17 +101,29 @@ function switchTab(tab: 'provider' | 'context' | 'memories' | 'skills') {
   if (tab === 'skills') void loadSkills().catch((e) => (modalError.value = readable(e)))
 }
 
+async function onRefreshEnv() {
+  modalError.value = ''
+  modalNotice.value = ''
+  refreshingEnv.value = true
+  try {
+    await loadConfig()
+    syncFromConfig()
+    modalNotice.value = agent.config?.env_ready
+      ? '已重新读取本地 .env 配置。'
+      : '尚未检测到完整的 .env 配置（需 LLM_BASE_URL 与 LLM_API_KEY）。'
+  } catch (e) {
+    modalError.value = readable(e)
+  } finally {
+    refreshingEnv.value = false
+  }
+}
+
 async function onFetchModels() {
   modalError.value = ''
   modalNotice.value = ''
   fetchingModels.value = true
   try {
-    const res = await fetchProviderModels({
-      base_url: baseUrl.value,
-      api_format: apiFormat.value,
-      api_key: apiKey.value || undefined,
-      use_proxy: useProxy.value,
-    })
+    const res = await fetchProviderModels()
     availableModels.value = res.models
     if (res.models.length && !model.value.trim()) model.value = res.models[0]
     modalNotice.value = `已拉取 ${res.models.length} 个可用模型（识别协议：${res.detected_format}）。`
@@ -131,13 +139,8 @@ async function onTestConnection() {
   modalNotice.value = ''
   testing.value = true
   try {
-    const res = await testProviderConnection({
-      base_url: baseUrl.value,
-      api_format: apiFormat.value,
-      model: model.value,
-      api_key: apiKey.value || undefined,
-      use_proxy: useProxy.value,
-    })
+    const res = await testProviderConnection({ model: model.value || undefined })
+    await loadConfig().catch(() => {})
     modalNotice.value = `连接成功！模型 ${res.model}（${res.detected_format}）已响应。`
   } catch (e) {
     modalError.value = readable(e)
@@ -152,32 +155,12 @@ async function onSaveProvider() {
   saving.value = true
   try {
     await saveConfig({
-      base_url: baseUrl.value,
-      api_format: apiFormat.value,
       model: model.value,
-      api_key: apiKey.value || undefined,
-      use_proxy: useProxy.value,
       write_mode: writeMode.value,
       context_limit:
         Math.max(16, Math.min(1000, Math.round(Number(contextLimitK.value) || 200))) * 1000,
     })
-    apiKey.value = ''
-    modalNotice.value = '供应商配置已加密保存（API Key 仅服务端 AES-256-GCM 密文存储）。'
-  } catch (e) {
-    modalError.value = readable(e)
-  } finally {
-    saving.value = false
-  }
-}
-
-async function onClearKey() {
-  modalError.value = ''
-  modalNotice.value = ''
-  saving.value = true
-  try {
-    await clearStoredKey()
-    apiKey.value = ''
-    modalNotice.value = '已清除服务端保存的 API Key。'
+    modalNotice.value = '模型与运行策略已保存。'
   } catch (e) {
     modalError.value = readable(e)
   } finally {
@@ -330,7 +313,7 @@ async function onDeleteSkill(id: string) {
       <AlertMessage :message="modalError" />
       <p v-if="modalNotice" class="agent-notice" role="status">{{ modalNotice }}</p>
 
-      <!-- Tab 1: 供应商配置 -->
+      <!-- Tab 1: 供应商配置（本地 .env 托管） -->
       <form
         v-if="agent.settingsTab === 'provider'"
         id="agent-provider-form"
@@ -338,81 +321,68 @@ async function onDeleteSkill(id: string) {
         @submit.prevent="onSaveProvider"
       >
         <div class="agent-section">
+          <div class="agent-env-head">
+            <div class="agent-env-title">
+              <span>本地 .env 供应商</span>
+              <span class="agent-env-badge" :class="{ ready: agent.config?.env_ready }">
+                {{ agent.config?.env_ready ? '已就绪' : '待配置' }}
+              </span>
+            </div>
+            <button
+              type="button"
+              class="text-button agent-nowrap-btn"
+              :disabled="refreshingEnv"
+              @click="onRefreshEnv"
+            >
+              {{ refreshingEnv ? '读取中…' : '刷新 .env' }}
+            </button>
+          </div>
+
+          <dl class="agent-env-dl">
+            <div class="agent-env-row">
+              <dt>接口地址</dt>
+              <dd :class="{ 'agent-env-missing': !agent.config?.base_url }">
+                {{ agent.config?.base_url || '未配置（LLM_BASE_URL）' }}
+              </dd>
+            </div>
+            <div class="agent-env-row">
+              <dt>API Key</dt>
+              <dd :class="{ 'agent-env-missing': !agent.config?.has_key }">
+                {{ agent.config?.has_key ? agent.config.key_hint : '未配置（LLM_API_KEY）' }}
+              </dd>
+            </div>
+            <div class="agent-env-row">
+              <dt>协议 / 网络</dt>
+              <dd>
+                {{ agent.config?.api_format || 'auto' }} ·
+                {{ agent.config?.use_proxy ? `代理 ${agent.config.proxy_default || ''}` : '直连' }}
+              </dd>
+            </div>
+          </dl>
+
+          <AlertMessage v-if="agent.config?.config_error" :message="agent.config.config_error" />
+
           <div class="agent-field">
             <div class="agent-field-head">
-              <label for="agent-base-url">接口地址</label>
-              <span class="agent-field-sub">Base URL</span>
+              <label for="agent-model-input">当前模型</label>
+              <span class="agent-field-sub">
+                {{
+                  agent.config?.default_model
+                    ? `留空跟随 .env（${agent.config.default_model}）`
+                    : 'Model'
+                }}
+              </span>
             </div>
             <input
-              id="agent-base-url"
-              v-model.trim="baseUrl"
-              name="base_url"
-              type="url"
-              required
-              placeholder="https://api.deepseek.com/v1 或 https://api.anthropic.com"
+              id="agent-model-input"
+              v-model.trim="model"
+              name="model"
+              list="agent-model-options"
+              :placeholder="agent.config?.default_model || '如 deepseek-chat'"
             />
-          </div>
-
-          <div class="agent-field">
-            <div class="agent-field-head">
-              <label for="agent-api-key">API Key</label>
-              <span v-if="agent.config?.has_key" class="agent-key-badge">
-                已加密 · {{ agent.config.key_hint }}
-              </span>
-              <span v-else class="agent-field-sub">AES-256-GCM 单向加密</span>
-            </div>
-            <div class="agent-inline-row">
-              <input
-                id="agent-api-key"
-                v-model="apiKey"
-                name="api_key"
-                type="password"
-                autocomplete="off"
-                :placeholder="
-                  agent.config?.has_key
-                    ? '留空沿用已保存密钥，或输入新密钥覆盖'
-                    : '输入 sk-... 密钥'
-                "
-              />
-              <button
-                v-if="agent.config?.has_key"
-                type="button"
-                class="secondary agent-nowrap-btn"
-                :disabled="saving"
-                @click="onClearKey"
-              >
-                清除
-              </button>
-            </div>
-          </div>
-
-          <div class="agent-two-col">
-            <div class="agent-field">
-              <div class="agent-field-head">
-                <label for="agent-model-input">模型名称</label>
-                <span class="agent-field-sub">Model</span>
-              </div>
-              <input
-                id="agent-model-input"
-                v-model.trim="model"
-                name="model"
-                list="agent-model-options"
-                placeholder="如 deepseek-chat"
-              />
-              <datalist id="agent-model-options">
-                <option v-for="m in availableModels" :key="m" :value="m" />
-              </datalist>
-            </div>
-            <div class="agent-field">
-              <div class="agent-field-head">
-                <label for="agent-api-format">接口协议</label>
-              </div>
-              <select id="agent-api-format" v-model="apiFormat" name="api_format">
-                <option value="auto">自动识别（推荐）</option>
-                <option value="openai">OpenAI 兼容</option>
-                <option value="anthropic">Anthropic</option>
-              </select>
-            </div>
+            <datalist id="agent-model-options">
+              <option v-for="m in availableModels" :key="m" :value="m" />
+            </datalist>
           </div>
 
           <div v-if="availableModels.length" class="agent-model-chips">
@@ -476,18 +446,12 @@ async function onDeleteSkill(id: string) {
               </div>
             </div>
           </div>
-
-          <label class="agent-checkbox agent-proxy-toggle">
-            <input v-model="useProxy" type="checkbox" name="use_proxy" />
-            <span>启用服务端代理</span>
-            <code v-if="agent.config?.proxy_default" class="agent-proxy-addr">
-              {{ agent.config.proxy_default }}
-            </code>
-          </label>
         </div>
 
         <p class="agent-sec-note">
-          密钥由服务端独立主密钥加密保存且永不回显；更换接口域名时须重新输入密钥。
+          接口地址、API Key 与代理均由本地
+          <code>.env</code> 文件统一管理，网页端不提供修改入口且永不回显明文密钥；修改本地
+          <code>.env</code> 后立即生效。
         </p>
 
         <div class="agent-form-actions agent-form-footer">
@@ -495,7 +459,7 @@ async function onDeleteSkill(id: string) {
             <button
               type="button"
               class="secondary agent-nowrap-btn"
-              :disabled="fetchingModels"
+              :disabled="fetchingModels || !agent.config?.env_ready"
               @click="onFetchModels"
             >
               {{ fetchingModels ? '拉取中…' : '拉取模型' }}
@@ -503,7 +467,7 @@ async function onDeleteSkill(id: string) {
             <button
               type="button"
               class="secondary agent-nowrap-btn"
-              :disabled="testing"
+              :disabled="testing || !agent.config?.env_ready"
               @click="onTestConnection"
             >
               {{ testing ? '测试中…' : '测试连接' }}

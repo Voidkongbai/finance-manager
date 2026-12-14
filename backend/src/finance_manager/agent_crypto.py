@@ -17,6 +17,78 @@ from .models import DomainError
 DEFAULT_PROXY_URL = "http://127.0.0.1:7897"
 LOCAL_HOSTNAMES = {"localhost", "localhost.localdomain", "ip6-localhost", "ip6-loopback"}
 BLOCKED_HOST_SUFFIXES = (".local", ".localhost", ".internal", ".home.arpa")
+_VALID_API_FORMATS = {"auto", "openai", "anthropic"}
+
+
+def _candidate_env_files() -> list[Path]:
+    explicit = os.environ.get("ENV_FILE")
+    if explicit is not None:
+        cleaned = explicit.strip()
+        return [Path(cleaned).expanduser()] if cleaned else []
+    candidates: list[Path] = []
+    cwd_env = (Path.cwd() / ".env").resolve()
+    candidates.append(cwd_env)
+    try:
+        repo_env = (Path(__file__).resolve().parents[3] / ".env").resolve()
+        if repo_env not in candidates:
+            candidates.append(repo_env)
+    except IndexError:
+        pass
+    return candidates
+
+
+def _parse_env_file(path: Path) -> dict[str, str]:
+    if not path.is_file():
+        return {}
+    result: dict[str, str] = {}
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return {}
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("export "):
+            line = line[7:].strip()
+        if "=" not in line:
+            continue
+        key, val = line.split("=", 1)
+        key = key.strip()
+        if not key:
+            continue
+        val = val.strip()
+        if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
+            val = val[1:-1]
+        else:
+            # 仅剥离未加引号值后的空白注释（保留 URL 或值内部紧贴的 #）
+            for idx in range(1, len(val)):
+                if val[idx] == "#" and val[idx - 1].isspace():
+                    val = val[:idx].rstrip()
+                    break
+        result[key] = val
+    return result
+
+
+def _read_setting(name: str, env_map: dict[str, str] | None = None) -> str:
+    direct = os.environ.get(name)
+    if direct is not None and direct.strip() != "":
+        return direct.strip()
+    if env_map is None:
+        env_map = _load_env_map()
+    return (env_map.get(name) or "").strip()
+
+
+def _load_env_map() -> dict[str, str]:
+    merged: dict[str, str] = {}
+    # 后备文件先载入，高优先级文件覆盖低优先级
+    for candidate in reversed(_candidate_env_files()):
+        merged.update(_parse_env_file(candidate))
+    return merged
+
+
+def _as_bool(raw: str) -> bool:
+    return raw.strip().lower() in {"1", "true", "yes", "on"}
 
 
 def _master_key_path(db_path: str) -> Path:
@@ -124,17 +196,50 @@ def _ip_is_blocked(raw_ip: str) -> bool:
 
 
 def allow_local_llm() -> bool:
-    return os.environ.get("ALLOW_LOCAL_LLM", "").strip().lower() in {"1", "true", "yes"}
+    return _as_bool(_read_setting("ALLOW_LOCAL_LLM"))
 
 
 def resolve_proxy_url(use_proxy: bool) -> str | None:
     if not use_proxy:
         return None
+    env_map = _load_env_map()
     for env_name in ("AGENT_PROXY_URL", "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"):
-        value = os.environ.get(env_name, "").strip()
+        value = _read_setting(env_name, env_map)
         if value:
             return value
     return DEFAULT_PROXY_URL
+
+
+def load_server_llm_defaults() -> dict[str, object]:
+    """从进程环境变量或本地 .env 读取服务器默认 LLM 配置（绝不向前端暴露明文密钥）。"""
+    env_map = _load_env_map()
+    raw_url = _read_setting("LLM_BASE_URL", env_map)
+    api_key = _read_setting("LLM_API_KEY", env_map)
+    model = _read_setting("LLM_MODEL", env_map)
+    raw_fmt = _read_setting("LLM_API_FORMAT", env_map).lower()
+    api_format = raw_fmt if raw_fmt in _VALID_API_FORMATS else "auto"
+    use_proxy = _as_bool(_read_setting("LLM_USE_PROXY", env_map))
+
+    normalized_url = ""
+    url_error = ""
+    if raw_url:
+        try:
+            normalized_url, _ = validate_provider_url(raw_url, use_proxy=use_proxy, resolve_dns=False)
+        except DomainError as exc:
+            url_error = exc.message
+
+    available = bool(normalized_url and api_key and not url_error)
+    return {
+        "available": available,
+        "base_url": normalized_url,
+        "api_key": api_key,
+        "has_key": bool(api_key),
+        "key_hint": mask_key(api_key) if api_key else "",
+        "model": model,
+        "api_format": api_format,
+        "use_proxy": use_proxy,
+        "error": url_error,
+    }
 
 
 def origin_of_url(url: str) -> str:
