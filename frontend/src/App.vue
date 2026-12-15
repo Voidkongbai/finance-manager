@@ -9,6 +9,7 @@ import type { Ledger } from './types'
 import AgentDrawer from './components/AgentDrawer.vue'
 import AgentSettingsModal from './components/AgentSettingsModal.vue'
 import AlertMessage from './components/AlertMessage.vue'
+import BrandLogo from './components/BrandLogo.vue'
 import ModalPanel from './components/ModalPanel.vue'
 const route = useRoute(),
   router = useRouter(),
@@ -138,7 +139,7 @@ async function exit() {
     <a href="#page-title" class="skip-link" @click.prevent="pageTitle?.focus()">跳到主内容</a>
     <aside class="sidebar">
       <RouterLink class="brand" to="/"
-        ><span class="brand-icon">本</span><span>账与本</span></RouterLink
+        ><span class="brand-icon"><BrandLogo /></span><span>账与本</span></RouterLink
       >
       <RouterLink to="/record" class="button-link sidebar-record"
         ><span aria-hidden="true">＋</span> 记一笔</RouterLink

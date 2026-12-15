@@ -3,6 +3,7 @@ import { ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { auth, login } from '../composables/auth'
 import AlertMessage from '../components/AlertMessage.vue'
+import BrandLogo from '../components/BrandLogo.vue'
 const username = ref(''),
   password = ref('')
 const router = useRouter()
@@ -20,7 +21,9 @@ async function submit() {
 <template>
   <section class="login-screen">
     <div class="panel login-card">
-      <div class="brand login-brand"><span class="brand-icon">本</span><span>账与本</span></div>
+      <div class="brand login-brand">
+        <span class="brand-icon"><BrandLogo /></span><span>账与本</span>
+      </div>
       <h1>登录账本</h1>
       <AlertMessage :message="auth.message" />
       <form id="login-form" @submit.prevent="submit">

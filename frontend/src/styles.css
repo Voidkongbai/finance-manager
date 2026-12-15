@@ -447,14 +447,15 @@ label small {
   display: grid;
   place-items: center;
   flex: none;
-  width: 34px;
-  height: 34px;
+  width: 36px;
+  height: 36px;
   border-radius: 10px;
-  background: linear-gradient(135deg, #3b82f6, #1d4ed8);
-  color: #ffffff;
-  font-size: 17px;
-  font-weight: 800;
-  box-shadow: 0 4px 12px rgb(37 99 235 / 38%);
+  filter: drop-shadow(0 4px 10px rgb(37 99 235 / 32%));
+}
+.brand-logo-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
 }
 .sidebar-record {
   justify-content: center;

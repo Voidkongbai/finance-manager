@@ -72,12 +72,19 @@ def create_app(database_path=None, mode=None, public_origin=None):
             "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff",
         })
 
+    @app.get("/favicon.ico", include_in_schema=False)
+    def favicon_ico():
+        icon = static_path / "favicon-32x32.png"
+        if icon.is_file():
+            return FileResponse(icon, media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
+        return Response(status_code=204)
+
 
     @app.get('/docs', include_in_schema=False)
     def api_docs():
         response = get_swagger_ui_html(openapi_url='/openapi.json', title='账与本 API 文档',
             swagger_js_url='/static/apidocs/swagger-ui-bundle.js', swagger_css_url='/static/apidocs/swagger-ui.css',
-            swagger_favicon_url='data:,', swagger_ui_parameters={'validatorUrl':None,'persistAuthorization':False})
+            swagger_favicon_url='/static/favicon.svg', swagger_ui_parameters={'validatorUrl':None,'persistAuthorization':False})
         scripts = re.findall(r'<script>(.*?)</script>', response.body.decode(), flags=re.S)
         hashes = ' '.join("'sha256-"+base64.b64encode(hashlib.sha256(script.encode()).digest()).decode()+"'" for script in scripts)
         response.headers['Content-Security-Policy'] = "default-src 'self'; script-src 'self' "+hashes+"; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'"
