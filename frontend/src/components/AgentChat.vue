@@ -344,15 +344,17 @@ function openFullPage() {
         <span v-if="agent.statusText" class="agent-live-status">{{ agent.statusText }}</span>
       </div>
       <div class="agent-composer-row">
-        <textarea
-          ref="inputRef"
-          v-model="draft"
-          name="agent_prompt"
-          rows="2"
-          placeholder="输入记账短语（如：零钱通水果3元）或财务分析问题…"
-          :disabled="agent.streaming"
-          @keydown="onKeydown"
-        />
+        <div class="agent-input-wrap" :data-replicated-value="draft">
+          <textarea
+            ref="inputRef"
+            v-model="draft"
+            name="agent_prompt"
+            rows="1"
+            aria-label="输入消息"
+            :disabled="agent.streaming"
+            @keydown="onKeydown"
+          />
+        </div>
         <button
           v-if="agent.streaming"
           type="button"

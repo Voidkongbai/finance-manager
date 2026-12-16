@@ -3166,19 +3166,44 @@ meter[data-color='expense']::-moz-meter-bar {
   align-items: flex-end;
   gap: 8px;
 }
-.agent-composer-row textarea {
+.agent-input-wrap {
   flex: 1 1 auto;
+  min-width: 0;
+  display: grid;
+}
+.agent-input-wrap::after {
+  content: attr(data-replicated-value) ' ';
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  visibility: hidden;
+  pointer-events: none;
+  overflow: hidden;
+  border: 1px solid transparent;
+}
+.agent-input-wrap::after,
+.agent-input-wrap textarea {
+  grid-area: 1 / 1 / 2 / 2;
   min-height: 44px;
   max-height: 140px;
-  resize: none;
-  margin: 0;
-  padding: 9px 12px;
+  padding: 10px 12px;
+  font-size: 14px;
+  line-height: 1.5;
   border-radius: 12px;
+  box-sizing: border-box;
+}
+.agent-input-wrap textarea {
+  resize: none;
+  overflow-y: auto;
+  margin: 0;
+  height: 100%;
 }
 .agent-send-btn {
   flex: none;
-  min-width: 72px;
+  min-width: 76px;
+  height: 44px;
   min-height: 44px;
+  border-radius: 12px;
 }
 
 /* Agent Settings Modal */
@@ -3615,6 +3640,12 @@ label.agent-checkbox input[type='checkbox'] {
     height: calc(100dvh - 166px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
     min-height: 430px;
   }
+  .agent-input-wrap::after,
+  .agent-input-wrap textarea {
+    font-size: 16px;
+    line-height: 1.4;
+    padding: 9px 12px;
+  }
 }
 
 @media (max-width: 620px) {
@@ -3691,10 +3722,6 @@ label.agent-checkbox input[type='checkbox'] {
   }
   .agent-composer {
     padding: 8px 10px 10px;
-  }
-  .agent-composer-row textarea {
-    font-size: 15px;
-    line-height: 1.45;
   }
   .agent-form-actions {
     justify-content: stretch;
