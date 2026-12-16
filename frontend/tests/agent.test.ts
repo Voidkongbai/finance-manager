@@ -25,6 +25,16 @@ describe('Agent Markdown 与交互卡片', () => {
     expect(wrapper.find('img').exists()).toBe(false)
     expect(wrapper.find('table').text()).toContain('88.00')
     expect(wrapper.text()).toContain('<img src=x onerror=alert(1)>')
+
+    const kvWrapper = mount(MarkdownBlocks, {
+      props: { content: '- 账本：日常账本\n- 日期：2026-12-16\n- 金额：¥2.43' },
+    })
+    expect(kvWrapper.find('.agent-md-kv-list').exists()).toBe(true)
+
+    const longListWrapper = mount(MarkdownBlocks, {
+      props: { content: '- 本月餐饮支出占比最高，建议适当控制外食频次\n- 下周有三笔周期账单待扣' },
+    })
+    expect(longListWrapper.find('.agent-md-kv-list').exists()).toBe(false)
   })
 
   it('渲染未配置引导、已记账撤销卡与待确认提案卡', async () => {
@@ -118,6 +128,9 @@ describe('Agent Markdown 与交互卡片', () => {
     await vi.waitFor(() => expect(agent.loaded).toBe(true))
 
     expect(wrapper.find('.agent-setup-banner').exists()).toBe(true)
+    expect(wrapper.find('.agent-bubble-with-cards').exists()).toBe(true)
+    expect(wrapper.find('.agent-card-tx').text()).toContain('日常账本 · 支出')
+    expect(wrapper.find('.agent-card-tx').text()).toContain('已入账')
     expect(wrapper.find('.agent-card-tx').text()).toContain('3.00')
     expect(wrapper.find('.agent-card-tx').text()).toContain('一键撤销')
     expect(wrapper.find('.agent-card-pending').text()).toContain('确认执行')

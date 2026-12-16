@@ -1,9 +1,21 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { parseMarkdown } from '../utils/markdown'
+import { parseMarkdown, type InlineSpan, type MarkdownBlock } from '../utils/markdown'
 
 const props = defineProps<{ content: string }>()
 const blocks = computed(() => parseMarkdown(props.content || ''))
+
+function isCompactKvList(block: MarkdownBlock): boolean {
+  if (block.type !== 'list' || block.ordered) return false
+  if (block.items.length < 2 || block.items.length > 12) return false
+  return block.items.every((item: InlineSpan[]) => {
+    const text = item
+      .map((s) => s.text)
+      .join('')
+      .trim()
+    return text.length > 0 && text.length <= 32 && /^[^:：]{1,14}[:：]\s*\S/.test(text)
+  })
+}
 </script>
 
 <template>
@@ -27,6 +39,7 @@ const blocks = computed(() => parseMarkdown(props.content || ''))
         :is="block.ordered ? 'ol' : 'ul'"
         v-else-if="block.type === 'list'"
         class="agent-md-list"
+        :class="{ 'agent-md-kv-list': isCompactKvList(block) }"
       >
         <li v-for="(item, li) in block.items" :key="li">
           <template v-for="(span, si) in item" :key="si">

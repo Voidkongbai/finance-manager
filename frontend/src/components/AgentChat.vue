@@ -203,7 +203,7 @@ function openFullPage() {
           class="agent-msg"
           :class="[`agent-msg-${msg.role}`, { compacted: msg.compacted }]"
         >
-          <div class="agent-bubble">
+          <div class="agent-bubble" :class="{ 'agent-bubble-with-cards': msg.cards.length > 0 }">
             <details v-if="msg.tool_steps.length" class="agent-tools-fold">
               <summary>
                 <span>
@@ -242,23 +242,25 @@ function openFullPage() {
                   v-if="card.type === 'transaction_recorded'"
                   class="agent-card agent-card-tx"
                   :data-kind="card.kind"
+                  :data-status="card.status === 'void' ? 'cancelled' : 'executed'"
                   :class="{ voided: card.status === 'void' }"
                 >
-                  <div class="agent-card-top">
-                    <span class="agent-card-badge"
-                      >{{ card.ledger_name }} · {{ card.kind_label }}</span
-                    >
-                    <strong class="amount">{{ card.currency }} {{ card.amount }}</strong>
-                  </div>
-                  <p class="agent-card-meta">
-                    {{ card.date }} · {{ card.category_name || '无分类' }} · {{ card.account_text }}
-                  </p>
-                  <p v-if="card.memo" class="agent-card-memo">{{ card.memo }}</p>
-                  <div class="agent-card-actions">
-                    <span v-if="card.status === 'void'" class="agent-status-tag cancelled"
-                      >已撤销作废</span
-                    >
-                    <template v-else>
+                  <div class="agent-card-head">
+                    <div class="agent-card-summary">
+                      <strong class="agent-card-title"
+                        >{{ card.ledger_name }} · {{ card.kind_label }}</strong
+                      >
+                      <strong class="agent-card-amount amount"
+                        >{{ card.currency }} {{ card.amount }}</strong
+                      >
+                      <span
+                        class="agent-status-tag"
+                        :class="card.status === 'void' ? 'cancelled' : 'executed'"
+                      >
+                        {{ card.status === 'void' ? '已撤销' : '已入账' }}
+                      </span>
+                    </div>
+                    <div v-if="card.status !== 'void'" class="agent-card-actions">
                       <button
                         type="button"
                         class="secondary agent-card-btn"
@@ -274,7 +276,13 @@ function openFullPage() {
                       >
                         查看流水 ›
                       </RouterLink>
-                    </template>
+                    </div>
+                  </div>
+                  <div class="agent-card-inline-meta">
+                    <span>{{ card.date }}</span>
+                    <span v-if="card.category_name">{{ card.category_name }}</span>
+                    <span v-if="card.account_text">{{ card.account_text }}</span>
+                    <span v-if="card.memo">{{ card.memo }}</span>
                   </div>
                 </div>
 
@@ -283,40 +291,44 @@ function openFullPage() {
                   class="agent-card agent-card-pending"
                   :data-status="card.status"
                 >
-                  <div class="agent-card-top">
-                    <strong>{{ card.title }}</strong>
-                    <span class="agent-status-tag" :class="card.status">
-                      {{
-                        card.status === 'pending'
-                          ? '待确认'
-                          : card.status === 'executed'
-                            ? '已执行'
-                            : '已取消'
-                      }}
-                    </span>
+                  <div class="agent-card-head">
+                    <div class="agent-card-summary">
+                      <strong class="agent-card-title">{{ card.title }}</strong>
+                      <span v-if="card.subtitle" class="agent-card-subtitle">{{
+                        card.subtitle
+                      }}</span>
+                      <span class="agent-status-tag" :class="card.status">
+                        {{
+                          card.status === 'pending'
+                            ? '待确认'
+                            : card.status === 'executed'
+                              ? '已执行'
+                              : '已取消'
+                        }}
+                      </span>
+                    </div>
+                    <div v-if="card.status === 'pending'" class="agent-card-actions">
+                      <button
+                        type="button"
+                        class="agent-card-btn"
+                        :disabled="agent.actionBusyId === card.action_id"
+                        @click="confirmPendingAction(card.action_id)"
+                      >
+                        {{ agent.actionBusyId === card.action_id ? '执行中…' : '确认执行' }}
+                      </button>
+                      <button
+                        type="button"
+                        class="secondary agent-card-btn"
+                        :disabled="agent.actionBusyId === card.action_id"
+                        @click="cancelPendingAction(card.action_id)"
+                      >
+                        取消
+                      </button>
+                    </div>
                   </div>
-                  <p v-if="card.subtitle" class="agent-card-subtitle">{{ card.subtitle }}</p>
                   <ul v-if="card.details?.length" class="agent-card-details">
                     <li v-for="(line, li) in card.details" :key="li">{{ line }}</li>
                   </ul>
-                  <div v-if="card.status === 'pending'" class="agent-card-actions">
-                    <button
-                      type="button"
-                      class="agent-card-btn"
-                      :disabled="agent.actionBusyId === card.action_id"
-                      @click="confirmPendingAction(card.action_id)"
-                    >
-                      {{ agent.actionBusyId === card.action_id ? '执行中…' : '确认执行' }}
-                    </button>
-                    <button
-                      type="button"
-                      class="secondary agent-card-btn"
-                      :disabled="agent.actionBusyId === card.action_id"
-                      @click="cancelPendingAction(card.action_id)"
-                    >
-                      取消
-                    </button>
-                  </div>
                 </div>
               </template>
             </div>

@@ -2645,9 +2645,9 @@ meter[data-color='expense']::-moz-meter-bar {
   flex-direction: column;
 }
 .agent-page {
+  width: 100%;
   height: calc(100dvh - 152px);
   min-height: 480px;
-  max-width: 980px;
 }
 .agent-shell {
   display: flex;
@@ -2781,7 +2781,7 @@ meter[data-color='expense']::-moz-meter-bar {
 }
 .agent-empty {
   margin: 8px auto auto;
-  max-width: 560px;
+  max-width: 660px;
   width: 100%;
   text-align: center;
   padding: 8px 4px 12px;
@@ -2857,10 +2857,17 @@ meter[data-color='expense']::-moz-meter-bar {
   opacity: 0.72;
 }
 .agent-bubble {
-  max-width: min(88%, 720px);
+  max-width: min(88%, 880px);
   padding: 11px 14px;
   border-radius: 16px;
   overflow-wrap: anywhere;
+}
+.agent-bubble-with-cards {
+  min-width: min(100%, 540px);
+}
+.agent-shell-compact .agent-bubble-with-cards {
+  min-width: 0;
+  width: 100%;
 }
 .agent-msg-user .agent-bubble {
   background: linear-gradient(135deg, #1d4ed8, #2563eb);
@@ -2948,6 +2955,23 @@ meter[data-color='expense']::-moz-meter-bar {
   display: grid;
   gap: 3px;
 }
+.agent-md-kv-list {
+  list-style: none;
+  padding-inline-start: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+}
+.agent-md-kv-list li {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 8px;
+  background: var(--subtle);
+  border: 1px solid var(--line-soft);
+  font-size: 13px;
+  line-height: 1.45;
+}
 .agent-md code {
   padding: 1px 5px;
   border-radius: 5px;
@@ -2987,26 +3011,21 @@ meter[data-color='expense']::-moz-meter-bar {
   margin-top: 10px;
 }
 .agent-card {
-  padding: 11px 12px;
+  padding: 10px 14px;
   border-radius: 12px;
   border: 1px solid var(--line);
   background: var(--subtle);
   display: grid;
-  gap: 6px;
+  gap: 5px;
 }
 .agent-card-tx {
-  border-left: 3.5px solid var(--brand);
-}
-.agent-card-tx[data-kind='expense'] {
-  border-left-color: var(--danger);
-}
-.agent-card-tx[data-kind='income'],
-.agent-card-tx[data-kind='refund'] {
-  border-left-color: var(--positive);
+  background: var(--positive-tint);
+  border-color: var(--positive-line);
 }
 .agent-card-tx.voided {
-  opacity: 0.65;
-  border-left-color: var(--muted);
+  opacity: 0.72;
+  background: var(--subtle);
+  border-color: var(--line);
 }
 .agent-card-pending {
   background: var(--warning-tint);
@@ -3020,54 +3039,87 @@ meter[data-color='expense']::-moz-meter-bar {
   background: var(--subtle);
   border-color: var(--line);
 }
-.agent-card-top {
+.agent-card-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 8px 12px;
   flex-wrap: wrap;
 }
-.agent-card-badge {
-  font-size: 12px;
-  font-weight: 660;
-  color: var(--ink-soft);
+.agent-card-summary {
+  display: flex;
+  align-items: center;
+  gap: 6px 8px;
+  flex-wrap: wrap;
+  min-width: 0;
 }
-.agent-card-meta,
-.agent-card-memo,
+.agent-card-title {
+  font-size: 13.5px;
+  color: var(--ink);
+}
+.agent-card-amount {
+  font-size: 14px;
+  color: var(--ink);
+}
 .agent-card-subtitle {
-  margin: 0;
   font-size: 12.5px;
-  color: var(--muted);
-}
-.agent-card-subtitle {
   color: var(--ink-soft);
   font-weight: 600;
 }
+.agent-card-inline-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 0;
+  font-size: 12.5px;
+  color: var(--ink-soft);
+  line-height: 1.45;
+}
+.agent-card-inline-meta > span + span::before {
+  content: '·';
+  margin-inline: 7px;
+  color: var(--muted);
+}
 .agent-card-details {
+  list-style: none;
   margin: 0;
-  padding-inline-start: 18px;
+  padding: 0;
   font-size: 12.5px;
   color: var(--ink-soft);
   display: grid;
-  gap: 2px;
+  gap: 3px;
+  line-height: 1.45;
+}
+.agent-card-details li {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+.agent-card-details li::before {
+  content: '•';
+  color: var(--muted);
+  flex: none;
 }
 .agent-card-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin-top: 2px;
+  gap: 6px;
   flex-wrap: wrap;
+  flex: none;
 }
 .agent-card-btn {
-  min-height: 32px;
-  padding: 4px 12px;
-  font-size: 12.5px;
+  min-height: 28px;
+  padding: 3px 10px;
+  font-size: 12px;
+  border-radius: 8px;
 }
 .agent-card-link {
-  font-size: 12.5px;
-  min-height: 32px;
+  font-size: 12px;
+  min-height: 28px;
+  padding-inline: 4px;
   display: inline-flex;
   align-items: center;
+  white-space: nowrap;
 }
 .agent-status-tag {
   display: inline-flex;
@@ -3118,7 +3170,7 @@ meter[data-color='expense']::-moz-meter-bar {
   flex: 1 1 auto;
   min-height: 44px;
   max-height: 140px;
-  resize: vertical;
+  resize: none;
   margin: 0;
   padding: 9px 12px;
   border-radius: 12px;
@@ -3575,6 +3627,28 @@ label.agent-checkbox input[type='checkbox'] {
   }
   .agent-bubble {
     max-width: 94%;
+  }
+  .agent-bubble-with-cards {
+    min-width: 0;
+    width: 100%;
+    max-width: 100%;
+  }
+  .agent-card {
+    padding: 9px 11px;
+    gap: 4px;
+  }
+  .agent-card-head {
+    gap: 6px 8px;
+  }
+  .agent-card-inline-meta > span + span::before {
+    margin-inline: 5px;
+  }
+  .agent-md-kv-list {
+    gap: 5px 6px;
+  }
+  .agent-md-kv-list li {
+    padding: 2px 8px;
+    font-size: 12.5px;
   }
   .agent-toolbar {
     padding: 8px 10px;
