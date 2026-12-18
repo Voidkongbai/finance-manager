@@ -3035,7 +3035,8 @@ meter[data-color='expense']::-moz-meter-bar {
   background: var(--positive-tint);
   border-color: var(--positive-line);
 }
-.agent-card-pending[data-status='cancelled'] {
+.agent-card-pending[data-status='cancelled'],
+.agent-card-pending[data-status='expired'] {
   background: var(--subtle);
   border-color: var(--line);
 }
@@ -3062,9 +3063,10 @@ meter[data-color='expense']::-moz-meter-bar {
   color: var(--ink);
 }
 .agent-card-subtitle {
-  font-size: 12.5px;
-  color: var(--ink-soft);
+  font-size: 13px;
+  color: var(--ink);
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 .agent-card-inline-meta {
   display: flex;
@@ -3082,23 +3084,20 @@ meter[data-color='expense']::-moz-meter-bar {
 }
 .agent-card-details {
   list-style: none;
-  margin: 0;
+  margin: 2px 0 0;
   padding: 0;
   font-size: 12.5px;
   color: var(--ink-soft);
   display: grid;
-  gap: 3px;
+  gap: 0;
   line-height: 1.45;
+  font-variant-numeric: tabular-nums;
 }
 .agent-card-details li {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
+  padding-block: 4px;
 }
-.agent-card-details li::before {
-  content: '•';
-  color: var(--muted);
-  flex: none;
+.agent-card-details li + li {
+  border-top: 1px solid rgb(15 23 42 / 7%);
 }
 .agent-card-actions {
   display: flex;

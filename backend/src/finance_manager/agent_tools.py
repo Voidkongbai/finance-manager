@@ -34,6 +34,49 @@ ACCOUNT_TYPE_LABELS = {
     "other": "其他账户",
 }
 
+INTERVAL_UNIT_LABELS = {
+    "day": "天",
+    "week": "周",
+    "month": "月",
+    "year": "年",
+}
+
+ASSET_STATUS_LABELS = {
+    "active": "持有中",
+    "sold": "已出闲置",
+    "retired": "已退役",
+}
+
+FIELD_LABELS = {
+    "name": "名称",
+    "amount": "金额",
+    "account_id": "账户",
+    "category_id": "分类",
+    "active": "启用状态",
+    "interval_unit": "周期单位",
+    "interval_count": "周期间隔",
+    "unit_price": "单价",
+    "quantity": "数量",
+    "purchase_date": "购入日期",
+    "location": "位置",
+    "emoji": "图标",
+    "tags": "标签",
+    "note": "备注",
+}
+
+
+def _format_patch_detail(key: str, value: Any) -> str:
+    label = FIELD_LABELS.get(key, key)
+    if key == "interval_unit":
+        text = INTERVAL_UNIT_LABELS.get(str(value), str(value))
+    elif key == "active":
+        text = "启用" if value else "停用"
+    elif isinstance(value, list):
+        text = "、".join(str(v) for v in value) or "无"
+    else:
+        text = str(value) if value not in (None, "") else "空"
+    return f"{label}：{text}"
+
 TOOL_SCHEMAS: list[dict[str, Any]] = [
     {
         "type": "function",
@@ -1347,6 +1390,19 @@ def dispatch_tool(
                 _dry_validate_action(db_path, user_id, "void_transaction", payload)
                 if _should_confirm(write_mode):
                     old_cat = (cat_map.get(old_detail.get("category_id") or "") or {}).get("name", "")
+                    old_src = acc_map.get(old_detail.get("source_account_id") or "")
+                    old_dst = acc_map.get(old_detail.get("destination_account_id") or "")
+                    old_acc = _describe_accounts(old_detail["kind"], old_src, old_dst)
+                    void_details = [
+                        part
+                        for part in (
+                            old_cat or "无分类",
+                            old_acc if old_acc and old_acc != "未指定账户" else "",
+                            old_detail.get("memo") or "",
+                            f"原因：{reason}",
+                        )
+                        if part
+                    ]
                     with db.transaction(db_path) as c:
                         card = _create_pending_action(
                             c,
@@ -1356,10 +1412,7 @@ def dispatch_tool(
                             {
                                 "title": f"待确认作废流水 · {ledger['name']}",
                                 "subtitle": f"{old_detail['date']} · {KIND_LABELS.get(old_detail['kind'], old_detail['kind'])} {ledger['currency']} {old_detail['amount']}",
-                                "details": [
-                                    f"原流水：{old_cat or '无分类'} · {old_detail.get('memo') or '无备注'}",
-                                    f"作废原因：{reason}",
-                                ],
+                                "details": void_details,
                             },
                         )
                     return {
@@ -1433,8 +1486,8 @@ def dispatch_tool(
                 payload = {"name": str(args.get("name") or "").strip(), "currency": str(args.get("currency") or "CNY").upper()}
                 summary = {
                     "title": f"待确认新建账本 · {payload['name']}",
-                    "subtitle": f"币种：{payload['currency']}",
-                    "details": [f"账本名称：{payload['name']}", f"账本币种：{payload['currency']}"],
+                    "subtitle": f"币种 {payload['currency']}",
+                    "details": [],
                 }
             elif target == "account" and action == "create":
                 action_type = "create_account"
@@ -1448,8 +1501,8 @@ def dispatch_tool(
                 }
                 summary = {
                     "title": f"待确认新建资金账户 · {payload['name']}",
-                    "subtitle": f"类型：{ACCOUNT_TYPE_LABELS.get(payload['account_type'], payload['account_type'])} · 开户余额 {payload['opening_balance']}",
-                    "details": [f"账户名称：{payload['name']}", f"初始余额：{payload['opening_balance']}"],
+                    "subtitle": f"开户余额 {payload['opening_balance']}",
+                    "details": [f"类型：{ACCOUNT_TYPE_LABELS.get(payload['account_type'], payload['account_type'])}"],
                 }
             elif target == "category" and action == "create":
                 action_type = "create_category"
@@ -1463,8 +1516,8 @@ def dispatch_tool(
                 }
                 summary = {
                     "title": f"待确认新建分类 · {payload['name']}",
-                    "subtitle": f"{KIND_LABELS.get(payload['category_kind'], payload['category_kind'])}分类 · 图标 {payload['icon']}",
-                    "details": [f"分类名称：{payload['name']}", f"类型：{KIND_LABELS.get(payload['category_kind'], payload['category_kind'])}"],
+                    "subtitle": f"{KIND_LABELS.get(payload['category_kind'], payload['category_kind'])}分类",
+                    "details": [f"图标：{payload['icon']}"],
                 }
             elif target == "category" and action == "update_icon":
                 action_type = "update_category_icon"
@@ -1506,10 +1559,11 @@ def dispatch_tool(
                     "interval_unit": str(args.get("interval_unit") or "month"),
                     "interval_count": int(args.get("interval_count") or 1),
                 }
+                unit_label = INTERVAL_UNIT_LABELS.get(payload["interval_unit"], payload["interval_unit"])
                 summary = {
                     "title": f"待确认新建周期账单 · {payload['name']}",
-                    "subtitle": f"每 {payload['interval_count']} {payload['interval_unit']} · {payload['amount']}",
-                    "details": [f"首次扣款日：{payload['first_due_date']}", f"金额：{payload['amount']}"],
+                    "subtitle": f"每 {payload['interval_count']} {unit_label} · {payload['amount']}",
+                    "details": [f"首次扣款日：{payload['first_due_date']}"],
                 }
             elif action == "update":
                 action_type = "recurring_update"
@@ -1519,8 +1573,8 @@ def dispatch_tool(
                         payload[field] = args[field]
                 summary = {
                     "title": "待确认更新周期账单",
-                    "subtitle": f"账单 ID：{payload['bill_id']}",
-                    "details": [f"{k}: {v}" for k, v in payload.items() if k not in ("ledger_id", "bill_id")],
+                    "subtitle": f"账单 {payload['bill_id'][:8]}",
+                    "details": [_format_patch_detail(k, v) for k, v in payload.items() if k not in ("ledger_id", "bill_id")],
                 }
             elif action == "confirm_entry":
                 action_type = "recurring_confirm"
@@ -1534,7 +1588,7 @@ def dispatch_tool(
                 summary = {
                     "title": "待确认周期账单扣款入账",
                     "subtitle": f"期次 {payload['period']} · 实扣 {payload['amount']}",
-                    "details": [f"实扣日期：{payload['paid_date']}", f"实扣金额：{payload['amount']}"],
+                    "details": [f"实扣日期：{payload['paid_date']}"],
                 }
             else:
                 raise DomainError("不支持的周期账单操作")
@@ -1577,16 +1631,17 @@ def dispatch_tool(
                         payload[field] = args[field]
                 summary = {
                     "title": "待确认更新实物资产",
-                    "subtitle": f"物件 ID：{payload['item_id']}",
-                    "details": [f"{k}: {v}" for k, v in payload.items() if k != "item_id"],
+                    "subtitle": f"物件 {payload['item_id']}",
+                    "details": [_format_patch_detail(k, v) for k, v in payload.items() if k != "item_id"],
                 }
             elif action == "change_status":
                 action_type = "asset_change_status"
                 payload = {"item_id": str(args.get("item_id") or "").strip(), "status": str(args.get("status") or "")}
+                status_label = ASSET_STATUS_LABELS.get(payload["status"], payload["status"])
                 summary = {
                     "title": "待确认变更实物资产状态",
-                    "subtitle": f"物件 {payload['item_id']} → {payload['status']}",
-                    "details": [f"新状态：{payload['status']}"],
+                    "subtitle": f"{payload['item_id']} → {status_label}",
+                    "details": [],
                 }
             elif action == "add_valuation":
                 action_type = "asset_add_valuation"

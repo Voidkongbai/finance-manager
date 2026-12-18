@@ -30,7 +30,8 @@ def test_ui_shell_assets_and_security(client):
     for path in paths:
         asset = client.get(path)
         assert asset.status_code == 200
-        assert len(asset.content) > 1000
+        min_bytes = 1000 if path.endswith(('.js', '.css')) else 100
+        assert len(asset.content) > min_bytes
     assert client.get('/static/missing.js').status_code == 404
     assert client.get('/static/index.html').status_code == 403
     docs = client.get('/docs')

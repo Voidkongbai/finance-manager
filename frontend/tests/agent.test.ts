@@ -27,7 +27,14 @@ describe('Agent Markdown 与交互卡片', () => {
     expect(wrapper.text()).toContain('<img src=x onerror=alert(1)>')
 
     const kvWrapper = mount(MarkdownBlocks, {
-      props: { content: '- 账本：日常账本\n- 日期：2026-12-16\n- 金额：¥2.43' },
+      props: {
+        content: [
+          '- 账本：老婆',
+          '- 流水：2026-12-18 收入 ¥174.75（零钱通、分类「收」、备注「微信收到」）',
+          '- 操作：作废',
+          '- 原因：用户要求作废',
+        ].join('\n'),
+      },
     })
     expect(kvWrapper.find('.agent-md-kv-list').exists()).toBe(true)
 
@@ -103,6 +110,15 @@ describe('Agent Markdown 与交互卡片', () => {
                     subtitle: '39.75 → 50.00（差额 +10.25 CNY）',
                     details: ['目标账本：日常账本'],
                   },
+                  {
+                    type: 'pending_action',
+                    action_id: 'act2',
+                    action_type: 'void_transaction',
+                    status: 'executed',
+                    title: '待确认作废流水 · 老婆',
+                    subtitle: '2026-12-18 · 收入 CNY 174.75',
+                    details: ['原流水：收 · 微信收到', '作废原因：用户要求作废'],
+                  },
                 ],
                 created_at: '2026-12-12T10:00:00Z',
               },
@@ -133,7 +149,14 @@ describe('Agent Markdown 与交互卡片', () => {
     expect(wrapper.find('.agent-card-tx').text()).toContain('已入账')
     expect(wrapper.find('.agent-card-tx').text()).toContain('3.00')
     expect(wrapper.find('.agent-card-tx').text()).toContain('一键撤销')
-    expect(wrapper.find('.agent-card-pending').text()).toContain('确认执行')
+    const pendingCards = wrapper.findAll('.agent-card-pending')
+    expect(pendingCards).toHaveLength(2)
+    expect(pendingCards[0].text()).toContain('待确认对账补差 · 零钱通')
+    expect(pendingCards[0].text()).toContain('确认执行')
+    expect(pendingCards[0].find('.agent-card-inline-meta').exists()).toBe(true)
+    expect(pendingCards[1].find('.agent-card-title').text()).toBe('作废流水 · 老婆')
+    expect(pendingCards[1].text()).toContain('已执行')
+    expect(pendingCards[1].find('.agent-card-inline-meta').exists()).toBe(true)
     vi.unstubAllGlobals()
   })
 

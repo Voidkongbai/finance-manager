@@ -13,7 +13,12 @@ function isCompactKvList(block: MarkdownBlock): boolean {
       .map((s) => s.text)
       .join('')
       .trim()
-    return text.length > 0 && text.length <= 32 && /^[^:：]{1,14}[:：]\s*\S/.test(text)
+    return (
+      text.length > 0 &&
+      text.length <= 56 &&
+      !text.includes('。') &&
+      /^[^:：]{1,12}[:：]\s*\S/.test(text)
+    )
   })
 }
 </script>

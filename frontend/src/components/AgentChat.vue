@@ -14,6 +14,7 @@ import {
   undoRecordedTransaction,
 } from '../composables/agent'
 import { currentBook } from '../composables/ledger'
+import type { PendingActionCard } from '../types/agent'
 import AlertMessage from './AlertMessage.vue'
 import MarkdownBlocks from './MarkdownBlocks.vue'
 
@@ -89,6 +90,15 @@ function onKeydown(event: KeyboardEvent) {
 function openFullPage() {
   emit('close')
   void router.push('/agent')
+}
+
+function isMultiRowDetails(card: PendingActionCard): boolean {
+  return card.action_type === 'record_transactions' && (card.details?.length ?? 0) > 1
+}
+
+function displayPendingTitle(card: PendingActionCard): string {
+  if (card.status === 'pending') return card.title
+  return card.title.replace(/^待确认/, '')
 }
 </script>
 
@@ -293,7 +303,7 @@ function openFullPage() {
                 >
                   <div class="agent-card-head">
                     <div class="agent-card-summary">
-                      <strong class="agent-card-title">{{ card.title }}</strong>
+                      <strong class="agent-card-title">{{ displayPendingTitle(card) }}</strong>
                       <span v-if="card.subtitle" class="agent-card-subtitle">{{
                         card.subtitle
                       }}</span>
@@ -303,7 +313,9 @@ function openFullPage() {
                             ? '待确认'
                             : card.status === 'executed'
                               ? '已执行'
-                              : '已取消'
+                              : card.status === 'expired'
+                                ? '已过期'
+                                : '已取消'
                         }}
                       </span>
                     </div>
@@ -326,9 +338,15 @@ function openFullPage() {
                       </button>
                     </div>
                   </div>
-                  <ul v-if="card.details?.length" class="agent-card-details">
+                  <ul
+                    v-if="card.details?.length && isMultiRowDetails(card)"
+                    class="agent-card-details"
+                  >
                     <li v-for="(line, li) in card.details" :key="li">{{ line }}</li>
                   </ul>
+                  <div v-else-if="card.details?.length" class="agent-card-inline-meta">
+                    <span v-for="(line, li) in card.details" :key="li">{{ line }}</span>
+                  </div>
                 </div>
               </template>
             </div>
