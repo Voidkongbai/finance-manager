@@ -9,6 +9,7 @@ import {
   formatTokenCount,
   loadAgent,
   openAgentSettings,
+  retryLastMessage,
   sendMessage,
   stopStream,
   undoRecordedTransaction,
@@ -38,6 +39,10 @@ const contextRatio = computed(() =>
   Math.min(100, Math.round((agent.contextTokens / Math.max(1, agent.contextLimit)) * 100)),
 )
 const activeBookName = computed(() => currentBook()?.name || '')
+const hasUnansweredTail = computed(() => {
+  if (agent.streaming || !agent.messages.length) return false
+  return agent.messages[agent.messages.length - 1].role === 'user'
+})
 
 function scrollBottom() {
   void nextTick(() => {
@@ -54,6 +59,7 @@ watch(
   () => [
     agent.messages.length,
     agent.messages[agent.messages.length - 1]?.content,
+    agent.messages[agent.messages.length - 1]?.error,
     agent.statusText,
   ],
   () => scrollBottom(),
@@ -213,7 +219,10 @@ function displayPendingTitle(card: PendingActionCard): string {
           class="agent-msg"
           :class="[`agent-msg-${msg.role}`, { compacted: msg.compacted }]"
         >
-          <div class="agent-bubble" :class="{ 'agent-bubble-with-cards': msg.cards.length > 0 }">
+          <div
+            class="agent-bubble"
+            :class="{ 'agent-bubble-with-cards': msg.cards.length > 0 || Boolean(msg.error) }"
+          >
             <details v-if="msg.tool_steps.length" class="agent-tools-fold">
               <summary>
                 <span>
@@ -243,6 +252,27 @@ function displayPendingTitle(card: PendingActionCard): string {
             <template v-else>
               <MarkdownBlocks v-if="msg.content" :content="msg.content" />
               <p v-else-if="msg.streaming" class="hint">{{ agent.statusText || '思考中…' }}</p>
+              <div v-if="msg.error" class="agent-msg-error" role="alert">
+                <p class="agent-msg-error-text">{{ msg.error }}</p>
+                <div class="agent-msg-error-actions">
+                  <button
+                    type="button"
+                    class="agent-card-btn"
+                    :disabled="agent.streaming"
+                    @click="retryLastMessage"
+                  >
+                    重新发送
+                  </button>
+                  <button
+                    type="button"
+                    class="secondary agent-card-btn"
+                    :disabled="agent.streaming"
+                    @click="openAgentSettings('provider')"
+                  >
+                    切换模型
+                  </button>
+                </div>
+              </div>
             </template>
 
             <!-- 结构化流水结果卡 & 待确认提案卡 -->
@@ -353,6 +383,32 @@ function displayPendingTitle(card: PendingActionCard): string {
           </div>
         </article>
       </template>
+
+      <article v-if="hasUnansweredTail" class="agent-msg agent-msg-assistant">
+        <div class="agent-bubble agent-bubble-with-cards">
+          <div class="agent-msg-error" role="alert">
+            <p class="agent-msg-error-text">上一条消息未收到模型回复，请重试或切换模型。</p>
+            <div class="agent-msg-error-actions">
+              <button
+                type="button"
+                class="agent-card-btn"
+                :disabled="agent.streaming"
+                @click="retryLastMessage"
+              >
+                重新发送
+              </button>
+              <button
+                type="button"
+                class="secondary agent-card-btn"
+                :disabled="agent.streaming"
+                @click="openAgentSettings('provider')"
+              >
+                切换模型
+              </button>
+            </div>
+          </div>
+        </div>
+      </article>
     </div>
 
     <form class="agent-composer" @submit.prevent="submit">

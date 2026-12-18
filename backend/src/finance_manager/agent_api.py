@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 from typing import Literal
 from uuid import uuid4
@@ -13,6 +14,8 @@ from starlette.concurrency import run_in_threadpool
 
 from . import agent_crypto, agent_llm, agent_prompts, agent_runtime, agent_tools, db
 from .models import DomainError, Input, safe_text
+
+logger = logging.getLogger("finance_manager.agent")
 
 
 class AgentConfigIn(Input):
@@ -26,8 +29,9 @@ class TestConnectionIn(Input):
 
 
 class ChatIn(Input):
-    message: str = Field(min_length=1, max_length=30000)
+    message: str = Field(default="", max_length=30000)
     active_ledger_id: str | None = Field(default=None, max_length=80)
+    retry_last: bool = False
 
 
 class MemoryIn(Input):
@@ -191,12 +195,14 @@ def router(path: str, authorize):
         async def event_generator():
             try:
                 async for event in agent_runtime.run_chat_stream(
-                    path, user, data.message, data.active_ledger_id
+                    path, user, data.message, data.active_ledger_id, retry_last=data.retry_last
                 ):
                     yield _format_sse(event)
             except DomainError as exc:
+                logger.warning("Agent 对话失败 user=%s: %s", user["username"], exc.message)
                 yield _format_sse({"type": "error", "message": exc.message})
             except Exception:
+                logger.exception("Agent 对话发生未预期异常 user=%s", user["username"])
                 yield _format_sse({"type": "error", "message": "处理请求时发生内部异常，请检查模型配置后重试"})
 
         return StreamingResponse(

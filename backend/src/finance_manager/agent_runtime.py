@@ -4,12 +4,15 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator
 import json
+import logging
 from typing import Any
 
 from starlette.concurrency import run_in_threadpool
 
 from . import agent_crypto, agent_llm, agent_prompts, agent_tools, db
 from .models import DomainError
+
+logger = logging.getLogger("finance_manager.agent")
 
 CONTEXT_LIMIT_TOKENS = 200_000
 KEEP_RECENT_TURNS = 6
@@ -435,6 +438,8 @@ async def run_chat_stream(
     user: dict[str, Any],
     message: str,
     active_ledger_id: str | None = None,
+    *,
+    retry_last: bool = False,
 ) -> AsyncIterator[dict[str, Any]]:
     user_id = user["id"]
     username = user["username"]
@@ -445,19 +450,41 @@ async def run_chat_stream(
     async with lock:
         cfg = await run_in_threadpool(load_decrypted_config, db_path, user_id)
         cleaned = (message or "").strip()
-        if not cleaned:
+        if not retry_last and not cleaned:
             raise DomainError("请输入你想记账或咨询的内容")
         if len(cleaned) > 30_000:
             raise DomainError("单条消息不能超过 30,000 字符")
 
-        # 写入用户消息并固化本轮运行时上下文（时间戳/当前账本/写模式），保证历史前缀不可变以最大化 KV 缓存命中
-        def _save_user_msg():
+        # 写入或复用待重试用户消息，并固化本轮运行时上下文（时间戳/当前账本/写模式），最大化 KV 缓存命中
+        def _save_or_reuse_user_msg():
             with db.transaction(db_path) as c:
                 _ensure_session_row(c, user_id)
                 active_ledger = _lookup_active_ledger(c, user_id, active_ledger_id)
                 runtime_ctx = agent_prompts.format_runtime_context(active_ledger, cfg["write_mode"])
-                user_tokens = estimate_tokens(cleaned) + estimate_tokens(runtime_ctx)
                 ts = db.now()
+                if retry_last:
+                    last_row = c.execute(
+                        "SELECT id,role,content,created_at FROM agent_messages "
+                        "WHERE user_id=? AND compacted=0 ORDER BY id DESC LIMIT 1",
+                        (user_id,),
+                    ).fetchone()
+                    if last_row and last_row["role"] == "user":
+                        reused_content = last_row["content"] or cleaned
+                        user_tokens = estimate_tokens(reused_content) + estimate_tokens(runtime_ctx)
+                        c.execute(
+                            "UPDATE agent_messages SET cards_json=?, token_estimate=? WHERE id=? AND user_id=?",
+                            (
+                                json.dumps({"runtime_context": runtime_ctx}, ensure_ascii=False),
+                                user_tokens,
+                                last_row["id"],
+                                user_id,
+                            ),
+                        )
+                        c.execute("UPDATE agent_sessions SET updated_at=? WHERE user_id=?", (ts, user_id))
+                        return last_row["id"], last_row["created_at"]
+                if not cleaned:
+                    raise DomainError("没有可重新发送的用户消息")
+                user_tokens = estimate_tokens(cleaned) + estimate_tokens(runtime_ctx)
                 cur = c.execute(
                     "INSERT INTO agent_messages(user_id,role,content,cards_json,token_estimate,compacted,created_at) "
                     "VALUES(?,?,?,?,?,0,?)",
@@ -473,7 +500,7 @@ async def run_chat_stream(
                 c.execute("UPDATE agent_sessions SET updated_at=? WHERE user_id=?", (ts, user_id))
                 return cur.lastrowid, ts
 
-        user_msg_id, user_ts = await run_in_threadpool(_save_user_msg)
+        user_msg_id, user_ts = await run_in_threadpool(_save_or_reuse_user_msg)
         yield {"type": "user_saved", "id": user_msg_id, "created_at": user_ts}
 
         turn_cards: list[dict[str, Any]] = []
@@ -513,6 +540,8 @@ async def run_chat_stream(
             step_text = ""
             step_calls: list[dict[str, Any]] = []
             step_usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+            step_finish_reason = "stop"
+            step_saw_reasoning = False
 
             async for evt in agent_llm.stream_completion(
                 base_url=cfg["base_url"],
@@ -531,6 +560,8 @@ async def run_chat_stream(
                     step_text = evt.get("text") or step_text
                     step_calls = evt.get("tool_calls") or []
                     step_usage = evt.get("usage") or step_usage
+                    step_finish_reason = str(evt.get("finish_reason") or "stop")
+                    step_saw_reasoning = bool(evt.get("saw_reasoning"))
 
             reported_total = int(step_usage.get("total_tokens") or 0)
             if reported_total > 0:
@@ -612,7 +643,24 @@ async def run_chat_stream(
                     }
                 continue
 
-            # 无工具调用，保存最终助手回复
+            # 无工具调用，校验是否为异常空响应，再保存最终助手回复
+            if not step_text.strip() and not turn_tool_steps and not turn_cards:
+                logger.warning(
+                    "上游模型返回空响应 model=%s finish_reason=%s saw_reasoning=%s usage=%s",
+                    cfg["model"],
+                    step_finish_reason,
+                    step_saw_reasoning,
+                    step_usage,
+                )
+                if step_saw_reasoning and step_finish_reason in ("length", "max_tokens"):
+                    raise DomainError(
+                        "上游模型仅输出了思考过程且已达最大长度，未生成最终回复，请重新发送或切换模型",
+                        502,
+                    )
+                raise DomainError(
+                    "上游模型未返回任何内容（可能触发限流、超时或空响应），请点击重新发送或切换模型",
+                    502,
+                )
             final_text = step_text.strip() or "已完成处理。"
             def _save_final():
                 with db.transaction(db_path) as c:

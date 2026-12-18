@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 import json
+import logging
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -10,6 +11,8 @@ import httpx
 
 from . import agent_crypto
 from .models import DomainError
+
+logger = logging.getLogger("finance_manager.agent")
 
 CONNECT_TIMEOUT = 20.0
 READ_TIMEOUT = 120.0
@@ -73,6 +76,20 @@ def _headers(api_format: str, api_key: str) -> dict[str, str]:
     }
 
 
+def _extract_stream_error(payload: dict[str, Any], api_key: str) -> str:
+    err = payload.get("error")
+    detail = ""
+    code = ""
+    if isinstance(err, dict):
+        detail = str(err.get("message") or err.get("detail") or err.get("type") or "")
+        code = str(err.get("code") or err.get("status") or "")
+    elif isinstance(err, str):
+        detail = err
+    elif payload.get("message"):
+        detail = str(payload["message"])
+    cleaned = agent_crypto.sanitize_error(detail or "上游模型返回流式错误", api_key)
+    prefix = f"（错误码 {code}）" if code else ""
+    return f"上游模型返回错误{prefix}：{cleaned}"
 def _extract_http_error(status: int, body_text: str, api_key: str) -> str:
     detail = ""
     try:
@@ -305,12 +322,19 @@ async def _stream_openai(
                     tool_acc: dict[int, dict[str, str]] = {}
                     usage: dict[str, int] = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
                     finish_reason = "stop"
+                    saw_reasoning = False
 
                     content_type = resp.headers.get("content-type", "").lower()
                     if "application/json" in content_type and "text/event-stream" not in content_type:
                         payload = json.loads((await resp.aread()).decode("utf-8", errors="replace"))
+                        if isinstance(payload, dict) and payload.get("error"):
+                            msg_err = _extract_stream_error(payload, api_key)
+                            logger.warning("OpenAI JSON 响应返回错误 model=%s: %s", model, msg_err)
+                            raise DomainError(msg_err, 502)
                         choice = (payload.get("choices") or [{}])[0]
                         msg = choice.get("message") or {}
+                        if msg.get("reasoning_content") or msg.get("reasoning"):
+                            saw_reasoning = True
                         content = msg.get("content") or ""
                         if content:
                             text_parts.append(content)
@@ -336,21 +360,36 @@ async def _stream_openai(
                             "tool_calls": calls,
                             "usage": usage,
                             "finish_reason": choice.get("finish_reason") or "stop",
+                            "saw_reasoning": saw_reasoning,
                         }
                         return
 
                     async for line in resp.aiter_lines():
                         if not line:
                             continue
-                        if not line.startswith("data:"):
+                        stripped = line.strip()
+                        if not stripped.startswith("data:"):
+                            if stripped.startswith("{"):
+                                try:
+                                    raw_obj = json.loads(stripped)
+                                except Exception:
+                                    raw_obj = None
+                                if isinstance(raw_obj, dict) and raw_obj.get("error"):
+                                    msg_err = _extract_stream_error(raw_obj, api_key)
+                                    logger.warning("OpenAI 流式原始错误体 model=%s: %s", model, msg_err)
+                                    raise DomainError(msg_err, 502)
                             continue
-                        data_str = line[5:].strip()
+                        data_str = stripped[5:].strip()
                         if not data_str or data_str == "[DONE]":
                             continue
                         try:
                             chunk = json.loads(data_str)
                         except Exception:
                             continue
+                        if isinstance(chunk, dict) and chunk.get("error"):
+                            msg_err = _extract_stream_error(chunk, api_key)
+                            logger.warning("OpenAI SSE 流内错误 model=%s: %s", model, msg_err)
+                            raise DomainError(msg_err, 502)
                         if isinstance(chunk.get("usage"), dict):
                             u = chunk["usage"]
                             usage["prompt_tokens"] = int(u.get("prompt_tokens") or usage["prompt_tokens"])
@@ -365,6 +404,8 @@ async def _stream_openai(
                         if choice.get("finish_reason"):
                             finish_reason = choice["finish_reason"]
                         delta = choice.get("delta") or {}
+                        if delta.get("reasoning_content") or delta.get("reasoning"):
+                            saw_reasoning = True
                         piece = delta.get("content")
                         if isinstance(piece, str) and piece:
                             text_parts.append(piece)
@@ -397,6 +438,7 @@ async def _stream_openai(
                         "tool_calls": calls,
                         "usage": usage,
                         "finish_reason": finish_reason,
+                        "saw_reasoning": saw_reasoning,
                     }
                     return
             except httpx.HTTPError as exc:
@@ -446,6 +488,7 @@ async def _stream_anthropic(
                 blocks: dict[int, dict[str, Any]] = {}
                 usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
                 finish_reason = "stop"
+                saw_reasoning = False
 
                 async for line in resp.aiter_lines():
                     if not line or not line.startswith("data:"):
@@ -484,6 +527,8 @@ async def _stream_anthropic(
                             piece = str(delta["text"])
                             text_parts.append(piece)
                             yield {"type": "text_delta", "text": piece}
+                        elif delta.get("type") == "thinking_delta" and delta.get("thinking"):
+                            saw_reasoning = True
                         elif delta.get("type") == "input_json_delta" and idx in blocks:
                             blocks[idx]["arguments"] += str(delta.get("partial_json") or "")
                     elif etype == "message_delta":
@@ -495,9 +540,9 @@ async def _stream_anthropic(
                             usage["completion_tokens"] = int(u["output_tokens"])
                     elif etype == "error":
                         err = evt.get("error") or {}
-                        raise DomainError(
-                            agent_crypto.sanitize_error(err.get("message") or "Anthropic 流式返回错误", api_key), 502
-                        )
+                        msg_err = agent_crypto.sanitize_error(err.get("message") or "Anthropic 流式返回错误", api_key)
+                        logger.warning("Anthropic SSE 流内错误 model=%s: %s", model, msg_err)
+                        raise DomainError(msg_err, 502)
 
                 calls = [
                     {
@@ -515,6 +560,7 @@ async def _stream_anthropic(
                     "tool_calls": calls,
                     "usage": usage,
                     "finish_reason": finish_reason,
+                    "saw_reasoning": saw_reasoning,
                 }
     except httpx.HTTPError as exc:
         raise DomainError(f"模型流式连接中断：{agent_crypto.sanitize_error(str(exc), api_key)}", 502) from exc

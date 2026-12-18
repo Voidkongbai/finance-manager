@@ -67,6 +67,7 @@ export interface AgentMessage {
   compacted?: boolean
   created_at: string
   streaming?: boolean
+  error?: string
 }
 
 export interface AgentSessionView {

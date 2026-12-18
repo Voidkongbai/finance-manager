@@ -560,3 +560,117 @@ def test_custom_context_limit_triggers_auto_compaction(tmp_path, monkeypatch):
         assert resp.status_code == 200
         events = [json.loads(line[5:].strip()) for line in resp.text.splitlines() if line.startswith("data:")]
         assert any(e["type"] == "compacted" and e["context_limit"] == 64000 for e in events)
+
+
+def test_agent_empty_reply_errors_and_retry_reuses_user_message(tmp_path, monkeypatch):
+    """上游返回空响应或 SSE 流内错误时必须报错不落库，且 retry_last=True 复用上一条用户消息。"""
+    monkeypatch.setenv("LLM_BASE_URL", "https://api.deepseek.com/v1")
+    monkeypatch.setenv("LLM_API_KEY", "sk-test-empty-retry-1234")
+    monkeypatch.setenv("LLM_MODEL", "deepseek-chat")
+    monkeypatch.setenv("LLM_API_FORMAT", "openai")
+    path, client = _make_client(tmp_path, name="agent_empty_retry.db")
+
+    with client:
+        seeded = _seed_user_ledger(path, client)
+        h = seeded["headers"]
+        lid = seeded["ledger"]["id"]
+
+        # 1. 上游返回空正文且无工具调用 -> 必须发 error 事件且绝不保存“已完成处理。”
+        async def fake_empty_stream(**kwargs):
+            yield {
+                "type": "done",
+                "text": "",
+                "tool_calls": [],
+                "usage": {"prompt_tokens": 100, "completion_tokens": 0, "total_tokens": 100},
+                "finish_reason": "stop",
+                "saw_reasoning": False,
+            }
+
+        monkeypatch.setattr(agent_llm, "stream_completion", fake_empty_stream)
+        resp1 = client.post("/api/agent/chat", json={"message": "我现在还有多少钱", "active_ledger_id": lid}, headers=h)
+        assert resp1.status_code == 200
+        events1 = [json.loads(line[5:].strip()) for line in resp1.text.splitlines() if line.startswith("data:")]
+        assert any(e["type"] == "error" and "未返回任何内容" in e["message"] for e in events1)
+        assert not any(e["type"] == "done" for e in events1)
+
+        sess_after_err = client.get("/api/agent/session").json()
+        assert len(sess_after_err["messages"]) == 1
+        assert sess_after_err["messages"][0]["role"] == "user"
+        assert sess_after_err["messages"][0]["content"] == "我现在还有多少钱"
+
+        # 2. 点击重新发送（retry_last=True）-> 复用上一条用户消息，不重复插入，且正常拿到回复
+        async def fake_ok_stream(**kwargs):
+            yield {"type": "text_delta", "text": "你当前总余额为 39.75 元。"}
+            yield {
+                "type": "done",
+                "text": "你当前总余额为 39.75 元。",
+                "tool_calls": [],
+                "usage": {"prompt_tokens": 120, "completion_tokens": 20, "total_tokens": 140},
+                "finish_reason": "stop",
+                "saw_reasoning": False,
+            }
+
+        monkeypatch.setattr(agent_llm, "stream_completion", fake_ok_stream)
+        resp2 = client.post(
+            "/api/agent/chat",
+            json={"message": "我现在还有多少钱", "active_ledger_id": lid, "retry_last": True},
+            headers=h,
+        )
+        assert resp2.status_code == 200
+        events2 = [json.loads(line[5:].strip()) for line in resp2.text.splitlines() if line.startswith("data:")]
+        assert any(e["type"] == "done" and "39.75" in e["message"]["content"] for e in events2)
+
+        sess_after_retry = client.get("/api/agent/session").json()
+        assert [m["role"] for m in sess_after_retry["messages"]] == ["user", "assistant"]
+        assert sess_after_retry["messages"][0]["id"] == sess_after_err["messages"][0]["id"]
+
+
+def test_openai_sse_inline_error_raises_domain_error(monkeypatch):
+    """OpenAI 200 SSE 流内夹带 error JSON 时必须抛出 DomainError，不得静默吞错。"""
+    import asyncio
+    from finance_manager.models import DomainError
+
+    class _FakeResp:
+        status_code = 200
+        headers = {"content-type": "text/event-stream"}
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def aiter_lines(self):
+            yield 'data: {"error":{"code":4011,"message":"rate limit exceeded for sk-secret-key"}}'
+
+    class _FakeClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        def stream(self, *args, **kwargs):
+            return _FakeResp()
+
+    monkeypatch.setattr(agent_llm, "_http_client", lambda use_proxy: _FakeClient())
+    monkeypatch.setattr(agent_crypto, "validate_provider_url", lambda url, use_proxy=False: (url, "1.1.1.1"))
+
+    async def _collect():
+        out = []
+        async for evt in agent_llm.stream_completion(
+            base_url="https://api.example.com/v1",
+            api_key="sk-secret-key",
+            model="demo-model",
+            system_prompt="sys",
+            messages=[{"role": "user", "content": "hi"}],
+            api_format="openai",
+        ):
+            out.append(evt)
+        return out
+
+    with pytest.raises(DomainError) as exc_info:
+        asyncio.run(_collect())
+    assert "4011" in exc_info.value.message
+    assert "rate limit exceeded" in exc_info.value.message
+    assert "sk-secret-key" not in exc_info.value.message

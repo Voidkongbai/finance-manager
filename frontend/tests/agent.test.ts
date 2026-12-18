@@ -224,4 +224,99 @@ describe('Agent Markdown 与交互卡片', () => {
     expect(wrapper.text()).toContain('sk-••••9876')
     vi.unstubAllGlobals()
   })
+
+  it('未获回复或流式报错时显示错误并支持一键重新发送（不重复用户消息）', async () => {
+    resetAgentState()
+    const chatBodies: Record<string, unknown>[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input)
+        if (url.includes('/api/agent/config')) {
+          return new Response(
+            JSON.stringify({
+              configured: true,
+              env_ready: true,
+              config_error: '',
+              base_url: 'https://api.deepseek.com/v1',
+              api_format: 'openai',
+              model: 'deepseek-chat',
+              default_model: 'deepseek-chat',
+              has_key: true,
+              key_hint: 'sk-••••9876',
+              use_proxy: false,
+              write_mode: 'smart',
+              context_limit: 200000,
+              allow_local_llm: false,
+              proxy_default: 'http://127.0.0.1:7897',
+              updated_at: null,
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          )
+        }
+        if (url.includes('/api/agent/session')) {
+          return new Response(
+            JSON.stringify({
+              summary: '',
+              compaction_count: 0,
+              context_tokens: 500,
+              context_limit: 200000,
+              updated_at: null,
+              messages: [
+                {
+                  id: 128,
+                  role: 'user',
+                  content: '我现在还有多少钱',
+                  tool_steps: [],
+                  cards: [],
+                  created_at: '2026-12-18T14:35:15Z',
+                },
+              ],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          )
+        }
+        if (url.includes('/api/agent/chat')) {
+          chatBodies.push(JSON.parse(String(init?.body || '{}')))
+          const sse = [
+            'data: {"type":"user_saved","id":128,"created_at":"2026-12-18T14:35:15Z"}\n\n',
+            'data: {"type":"text_delta","text":"你当前总余额为 39.75 元。"}\n\n',
+            'data: {"type":"done","message":{"id":129,"role":"assistant","content":"你当前总余额为 39.75 元。","tool_steps":[],"cards":[],"created_at":"2026-12-18T14:35:25Z"},"context_tokens":600,"context_limit":200000,"mutated":false}\n\n',
+          ].join('')
+          return new Response(sse, {
+            status: 200,
+            headers: { 'Content-Type': 'text/event-stream' },
+          })
+        }
+        return new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } })
+      }),
+    )
+
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/', component: { template: '<div />' } },
+        { path: '/transactions', component: { template: '<div />' } },
+        { path: '/agent', component: { template: '<div />' } },
+      ],
+    })
+    await router.push('/agent')
+    await router.isReady()
+
+    const wrapper = mount(AgentChat, { global: { plugins: [router] } })
+    await vi.waitFor(() => expect(agent.loaded).toBe(true))
+
+    const retryBtn = wrapper
+      .findAll('.agent-msg-error button')
+      .find((b) => b.text().includes('重新发送'))
+    expect(retryBtn).toBeDefined()
+    await retryBtn!.trigger('click')
+    await vi.waitFor(() => expect(agent.streaming).toBe(false))
+
+    expect(chatBodies).toHaveLength(1)
+    expect(chatBodies[0].retry_last).toBe(true)
+    expect(agent.messages.filter((m) => m.role === 'user')).toHaveLength(1)
+    expect(wrapper.text()).toContain('39.75')
+    vi.unstubAllGlobals()
+  })
 })

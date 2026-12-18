@@ -2886,6 +2886,34 @@ meter[data-color='expense']::-moz-meter-bar {
   margin: 0;
   white-space: pre-wrap;
 }
+.agent-msg-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: var(--danger-tint);
+  border: 1px solid var(--danger-line);
+  color: var(--danger);
+}
+.agent-md + .agent-msg-error {
+  margin-top: 8px;
+}
+.agent-msg-error-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  flex: 1 1 220px;
+}
+.agent-msg-error-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  flex-wrap: wrap;
+}
 .agent-tools-fold {
   margin-bottom: 8px;
   padding: 6px 10px;

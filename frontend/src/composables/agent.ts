@@ -38,6 +38,7 @@ export const agent = reactive({
 })
 
 let streamController: AbortController | null = null
+let abortedByUser = false
 
 export function resetAgentState() {
   streamController?.abort()
@@ -180,28 +181,20 @@ export async function testProviderConnection(payload?: { model?: string }) {
 }
 
 export function stopStream() {
+  abortedByUser = true
   streamController?.abort()
   streamController = null
   agent.streaming = false
   agent.statusText = ''
 }
 
-export async function sendMessage(rawText: string) {
-  const text = rawText.trim()
-  if (!text || agent.streaming) return
+async function runChatTurn(userMsg: AgentMessage, retryLast: boolean) {
   agent.error = ''
   agent.notice = ''
   agent.streaming = true
   agent.statusText = '思考中…'
+  abortedByUser = false
 
-  const userMsg: AgentMessage = {
-    id: `local-u-${Date.now()}`,
-    role: 'user',
-    content: text,
-    tool_steps: [],
-    cards: [],
-    created_at: new Date().toISOString(),
-  }
   const assistantMsg: AgentMessage = {
     id: `local-a-${Date.now()}`,
     role: 'assistant',
@@ -211,19 +204,26 @@ export async function sendMessage(rawText: string) {
     created_at: new Date().toISOString(),
     streaming: true,
   }
-  agent.messages.push(userMsg, assistantMsg)
+  agent.messages.push(assistantMsg)
 
   streamController = new AbortController()
   let mutated = false
+  let gotDone = false
+  let streamError = ''
 
   try {
     await streamSsePost(
       '/api/agent/chat',
-      { message: text, active_ledger_id: ledger.id || null },
+      {
+        message: userMsg.content,
+        active_ledger_id: ledger.id || null,
+        retry_last: retryLast,
+      },
       (evt) => {
         const type = String(evt.type || '')
         if (type === 'user_saved' && evt.id) {
           userMsg.id = evt.id as number
+          if (evt.created_at) userMsg.created_at = String(evt.created_at)
         } else if (type === 'status') {
           agent.statusText = String(evt.text || '')
         } else if (type === 'compacted') {
@@ -254,6 +254,7 @@ export async function sendMessage(rawText: string) {
           if (cards.length) assistantMsg.cards.push(...cards)
           if (evt.mutated) mutated = true
         } else if (type === 'done') {
+          gotDone = true
           assistantMsg.streaming = false
           const msg = evt.message as AgentMessage | undefined
           if (msg) {
@@ -267,26 +268,78 @@ export async function sendMessage(rawText: string) {
           if (typeof evt.context_limit === 'number') agent.contextLimit = evt.context_limit
           if (evt.mutated) mutated = true
         } else if (type === 'error') {
-          agent.error = String(evt.message || '助手处理失败')
+          streamError = String(evt.message || '助手处理失败')
         }
       },
       streamController.signal,
     )
+    if (streamError) {
+      assistantMsg.error = streamError
+    } else if (!abortedByUser && !gotDone) {
+      assistantMsg.error = '连接意外中断，上游模型未返回完整回复，请点击重新发送'
+    } else if (
+      !abortedByUser &&
+      !assistantMsg.content.trim() &&
+      !assistantMsg.cards.length &&
+      !assistantMsg.tool_steps.length
+    ) {
+      assistantMsg.error = '上游模型未返回任何内容，请点击重新发送或切换模型'
+    }
     if (mutated) await syncLedgerAfterMutation()
   } catch (e) {
-    const msg = readable(e)
-    if (msg) {
-      agent.error = msg
-      if (!assistantMsg.content && !assistantMsg.tool_steps.length) {
-        agent.messages = agent.messages.filter((m) => m !== assistantMsg)
+    if (abortedByUser) {
+      if (!assistantMsg.content && !assistantMsg.tool_steps.length && !assistantMsg.cards.length) {
+        assistantMsg.error = '已停止本次生成，可点击重新发送'
       }
+    } else {
+      assistantMsg.error = readable(e) || '请求失败，请点击重新发送'
     }
   } finally {
     assistantMsg.streaming = false
     agent.streaming = false
     agent.statusText = ''
     streamController = null
+    abortedByUser = false
   }
+}
+
+export async function sendMessage(rawText: string) {
+  const text = rawText.trim()
+  if (!text || agent.streaming) return
+  while (
+    agent.messages.length &&
+    agent.messages[agent.messages.length - 1].role === 'assistant' &&
+    agent.messages[agent.messages.length - 1].error
+  ) {
+    agent.messages.pop()
+  }
+  const userMsg: AgentMessage = {
+    id: `local-u-${Date.now()}`,
+    role: 'user',
+    content: text,
+    tool_steps: [],
+    cards: [],
+    created_at: new Date().toISOString(),
+  }
+  agent.messages.push(userMsg)
+  await runChatTurn(userMsg, false)
+}
+
+export async function retryLastMessage() {
+  if (agent.streaming) return
+  // 移除末尾失败的临时助手错误气泡
+  while (
+    agent.messages.length &&
+    agent.messages[agent.messages.length - 1].role === 'assistant' &&
+    agent.messages[agent.messages.length - 1].error
+  ) {
+    agent.messages.pop()
+  }
+  const lastUser = [...agent.messages].reverse().find((m) => m.role === 'user')
+  if (!lastUser) return
+  const isPersistedTail =
+    typeof lastUser.id === 'number' && agent.messages[agent.messages.length - 1] === lastUser
+  await runChatTurn(lastUser, isPersistedTail)
 }
 
 export async function confirmPendingAction(actionId: string) {
