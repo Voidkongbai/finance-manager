@@ -100,13 +100,23 @@ class AccountIn(Keyed):
 
 CategoryIcon = Literal[
     "tag",
-    "food", "takeout", "coffee", "snacks", "fruit", "groceries", "drinks", "bakery",
-    "transport", "bus", "car", "fuel", "parking", "taxi", "travel",
-    "home", "rent", "utilities", "household", "furniture", "repairs", "cleaning", "phone",
-    "shopping", "clothing", "technology",
-    "health", "fitness", "beauty", "pet", "gift", "charity",
-    "learning", "entertainment", "subscription", "gaming", "music", "tickets",
-    "salary", "bonus", "reimbursement", "freelance", "investment", "interest", "insurance",
+    "food", "takeout", "breakfast", "lunch", "noodles", "rice", "hotpot", "bbq", "fastfood",
+    "coffee", "drinks", "bakery", "dessert", "snacks", "fruit", "groceries", "condiment", "alcohol",
+    "transport", "bus", "metro", "train", "flight", "taxi", "bike",
+    "car", "fuel", "ev_charge", "parking", "toll", "travel", "hotel", "map",
+    "home", "rent", "utilities", "water", "electric", "gas", "internet", "phone",
+    "household", "furniture", "kitchen", "repairs", "cleaning", "express", "plant",
+    "shopping", "cart", "clothing", "shoes", "bag", "jewelry", "glasses", "watch",
+    "umbrella", "stationery", "toy", "secondhand",
+    "technology", "desktop", "keyboard", "headphones", "camera", "tv",
+    "charger", "storage", "speaker", "printer",
+    "health", "hospital", "dental", "skincare", "bath", "beauty", "haircut",
+    "fitness", "running", "sports", "camping",
+    "love", "couple", "family", "baby", "pet", "gift", "red_packet", "flower", "party", "charity",
+    "learning", "book", "course", "exam", "research", "software", "ai", "subscription",
+    "entertainment", "gaming", "music", "karaoke", "tickets", "art",
+    "salary", "bonus", "allowance", "reimbursement", "freelance", "investment",
+    "dividend", "interest", "cashback", "refund", "insurance", "tax", "fine", "transfer", "balance",
 ]
 
 
