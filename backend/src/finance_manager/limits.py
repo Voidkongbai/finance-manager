@@ -11,8 +11,11 @@ class BodyLimitMiddleware:
             return await self.app(scope, receive, send)
         upload = scope["path"].endswith(("/excel/import", "/assets/backup/import"))
         agent_chat = scope["path"].endswith("/api/agent/chat")
+        shortcut_upload = scope["path"].endswith("/api/shortcut/bookkeep")
         if agent_chat:
             limit = 12 * 1024 * 1024
+        elif shortcut_upload:
+            limit = 6 * 1024 * 1024
         elif upload:
             limit = 5 * 1024 * 1024 + 64 * 1024
         else:

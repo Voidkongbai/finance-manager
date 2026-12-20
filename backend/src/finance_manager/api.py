@@ -19,7 +19,7 @@ from . import security
 from .request_security import RequestSecurityMiddleware
 
 from . import accounts as funding_accounts
-from . import agent_api, asset_api, db, excel, read_api, recurring, service
+from . import agent_api, asset_api, db, excel, read_api, recurring, service, shortcut_api
 from .limits import BodyLimitMiddleware
 from .models import (
     AccountIn, CategoryIconIn, CategoryIn, DomainError, GlobalBalances, LedgerIn, RecurringBillCreated,
@@ -325,6 +325,8 @@ def create_app(database_path=None, mode=None, public_origin=None):
     app.include_router(read_api.router(path))
     app.include_router(asset_api.router(path, authorize))
     app.include_router(agent_api.router(path, authorize))
+    app.include_router(shortcut_api.management_router(path, authorize))
+    app.include_router(shortcut_api.shortcut_router(path))
     return app
 
 

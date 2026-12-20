@@ -216,6 +216,7 @@ def load_server_llm_defaults() -> dict[str, object]:
     raw_url = _read_setting("LLM_BASE_URL", env_map)
     api_key = _read_setting("LLM_API_KEY", env_map)
     model = _read_setting("LLM_MODEL", env_map)
+    shortcut_model = _read_setting("SHORTCUT_LLM_MODEL", env_map)
     raw_fmt = _read_setting("LLM_API_FORMAT", env_map).lower()
     api_format = raw_fmt if raw_fmt in _VALID_API_FORMATS else "auto"
     use_proxy = _as_bool(_read_setting("LLM_USE_PROXY", env_map))
@@ -236,6 +237,7 @@ def load_server_llm_defaults() -> dict[str, object]:
         "has_key": bool(api_key),
         "key_hint": mask_key(api_key) if api_key else "",
         "model": model,
+        "shortcut_model": shortcut_model,
         "api_format": api_format,
         "use_proxy": use_proxy,
         "error": url_error,

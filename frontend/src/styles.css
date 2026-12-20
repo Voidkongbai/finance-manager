@@ -1970,9 +1970,143 @@ meter[data-color='expense']::-moz-meter-bar {
 }
 
 /* Excel & Security */
+.security-stack {
+  display: grid;
+  gap: 16px;
+}
 .excel-layout .panel,
 .security-panel {
   max-width: 840px;
+}
+.shortcut-secret-box {
+  margin-top: 14px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--warning-tint);
+  border: 1px solid var(--warning-line);
+  display: grid;
+  gap: 10px;
+}
+.shortcut-secret-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--ink);
+}
+.shortcut-kv {
+  display: grid;
+  gap: 4px;
+}
+.shortcut-kv-label {
+  font-size: 12px;
+  color: var(--ink-soft);
+  font-weight: 600;
+}
+.shortcut-kv-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.shortcut-code {
+  flex: 1 1 220px;
+  min-width: 0;
+  padding: 6px 9px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  font-size: 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.shortcut-tokens-section {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line-soft);
+  display: grid;
+  gap: 10px;
+}
+.shortcut-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.shortcut-section-head h3 {
+  margin: 0;
+  font-size: 14.5px;
+}
+.shortcut-token-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.shortcut-token-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 12px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--subtle);
+  border: 1px solid var(--line-soft);
+}
+.shortcut-token-item.revoked {
+  opacity: 0.65;
+}
+.shortcut-token-info {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.shortcut-token-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 13.5px;
+}
+.shortcut-token-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+.shortcut-guide {
+  margin-top: 14px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--subtle);
+  border: 1px solid var(--line-soft);
+  font-size: 13px;
+}
+.shortcut-guide summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--ink);
+}
+.shortcut-guide-steps {
+  margin: 10px 0 2px;
+  padding-inline-start: 20px;
+  display: grid;
+  gap: 6px;
+  line-height: 1.6;
+  color: var(--ink-soft);
+}
+.shortcut-guide-steps code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--surface);
+  border: 1px solid var(--line-soft);
+  font-size: 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  overflow-wrap: anywhere;
 }
 .excel-layout input[type='file'] {
   margin-bottom: 12px;

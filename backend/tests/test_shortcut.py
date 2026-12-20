@@ -1,0 +1,391 @@
+"""iPhone 快捷指令联动测试：令牌生命周期、权限边界、极速识图入账、待确认分流、防重与 10 分钟撤销。"""
+from __future__ import annotations
+
+import base64
+import json
+import secrets
+
+from fastapi.testclient import TestClient
+import pytest
+
+from finance_manager import agent_llm, db, read_access, security
+from finance_manager.api import create_app
+
+
+PNG_1X1 = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="
+)
+# 另一张不同 SHA-256 的有效 PNG（1x1 白色）
+PNG_1X1_ALT = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+)
+
+
+@pytest.fixture(autouse=True)
+def _isolate_env(tmp_path, monkeypatch):
+    monkeypatch.setenv("ENV_FILE", str(tmp_path / "isolated.env"))
+    for key in (
+        "LLM_BASE_URL",
+        "LLM_API_KEY",
+        "LLM_MODEL",
+        "SHORTCUT_LLM_MODEL",
+        "LLM_API_FORMAT",
+        "LLM_USE_PROXY",
+        "ALLOW_LOCAL_LLM",
+    ):
+        monkeypatch.delenv(key, raising=False)
+
+
+def _setup(tmp_path, name="shortcut.sqlite3"):
+    path = str(tmp_path / name)
+    app = create_app(database_path=path)
+    client = TestClient(app, base_url="http://127.0.0.1:8000")
+    return path, client
+
+
+def _sign_in(client: TestClient, username: str, password: str) -> str:
+    pre = client.get("/api/auth/csrf").json()["csrf_token"]
+    res = client.post(
+        "/api/auth/login",
+        json={"username": username, "password": password},
+        headers={"Origin": "http://127.0.0.1:8000", "X-CSRF-Token": pre},
+    )
+    assert res.status_code == 200, res.text
+    return res.json()["csrf_token"]
+
+
+def _web_headers(csrf: str) -> dict[str, str]:
+    return {"Origin": "http://127.0.0.1:8000", "X-CSRF-Token": csrf}
+
+
+def _seed(path: str, client: TestClient, username: str = "shortcut_user"):
+    password = secrets.token_urlsafe(24)
+    uid = security.create_user(path, username, password)
+    csrf = _sign_in(client, username, password)
+    h = _web_headers(csrf)
+    ledger = client.post("/api/ledgers", json={"name": "日常", "currency": "CNY"}, headers=h).json()
+    lid = ledger["id"]
+    acc = client.post(
+        f"/api/ledgers/{lid}/accounts",
+        json={"external_key": "lqt", "name": "零钱通", "type": "bank", "opening_balance": "500.00"},
+        headers=h,
+    ).json()["item"]
+    cat = client.post(
+        f"/api/ledgers/{lid}/categories",
+        json={"external_key": "food", "name": "餐饮日常", "kind": "expense", "icon": "fruit"},
+        headers=h,
+    ).json()["item"]
+    return {"user_id": uid, "password": password, "headers": h, "ledger": ledger, "account": acc, "category": cat}
+
+
+def test_shortcut_token_lifecycle_and_strict_scope_isolation(tmp_path, monkeypatch):
+    monkeypatch.setenv("LLM_BASE_URL", "https://api.openai.com/v1")
+    monkeypatch.setenv("LLM_API_KEY", "sk-shortcut-scope-1234")
+    monkeypatch.setenv("LLM_MODEL", "gpt-4o-mini")
+    path, client = _setup(tmp_path, "shortcut_scope.sqlite3")
+
+    with client:
+        data = _seed(path, client, "scope_owner")
+        h = data["headers"]
+        lid = data["ledger"]["id"]
+
+        # 创建令牌：明文仅在创建响应返回，列表绝不回显明文
+        created = client.post(
+            "/api/auth/shortcut-tokens",
+            json={"name": "我的 iPhone 17", "default_ledger_id": lid},
+            headers=h,
+        )
+        assert created.status_code == 201, created.text
+        body = created.json()
+        token = body["token"]
+        assert token.startswith("fm_shortcut_v1_")
+        assert body["default_ledger_name"] == "日常"
+
+        listed = client.get("/api/auth/shortcut-tokens")
+        assert listed.status_code == 200
+        assert token not in listed.text
+        assert listed.json()["items"][0]["id"] == body["id"]
+        assert listed.json()["items"][0]["active"] is True
+
+        # 使用匿名客户端（无 Cookie/CSRF）凭 Bearer 令牌访问 /api/shortcut/ping
+        anon = TestClient(client.app, base_url="http://127.0.0.1:8000")
+        bearer_h = {"Authorization": f"Bearer {token}"}
+        ping = anon.get("/api/shortcut/ping", headers=bearer_h)
+        assert ping.status_code == 200, ping.text
+        assert ping.json()["ok"] is True
+        assert ping.json()["default_ledger"]["id"] == lid
+        assert ping.json()["llm_ready"] is True
+
+        # 权限隔离：快捷指令令牌严禁访问其他 /api/* 或 /api/v1/* 接口
+        assert anon.get("/api/ledgers", headers=bearer_h).status_code == 401
+        assert anon.get("/api/v1/ledgers", headers=bearer_h).status_code == 401
+
+        # 反向隔离：只读令牌严禁访问 /api/shortcut/*
+        read_tok_file = tmp_path / "read.tok"
+        read_access.issue(path, "scope_owner", [lid], 24, str(read_tok_file))
+        read_tok = read_tok_file.read_text(encoding="ascii").strip()
+        assert anon.get("/api/shortcut/ping", headers={"Authorization": f"Bearer {read_tok}"}).status_code == 401
+
+        # 吊销令牌后立即失效
+        rev = client.delete(f"/api/auth/shortcut-tokens/{body['id']}", headers=h)
+        assert rev.status_code == 200
+        assert anon.get("/api/shortcut/ping", headers=bearer_h).status_code == 401
+
+
+def test_shortcut_bookkeep_direct_dedupe_undo_and_pending_confirm(tmp_path, monkeypatch):
+    monkeypatch.setenv("LLM_BASE_URL", "https://api.openai.com/v1")
+    monkeypatch.setenv("LLM_API_KEY", "sk-shortcut-flow-1234")
+    monkeypatch.setenv("LLM_MODEL", "gpt-4o")
+    monkeypatch.setenv("SHORTCUT_LLM_MODEL", "gpt-4o-mini")
+    path, client = _setup(tmp_path, "shortcut_flow.sqlite3")
+
+    with client:
+        data = _seed(path, client, "flow_owner")
+        h = data["headers"]
+        lid = data["ledger"]["id"]
+        acc_id = data["account"]["id"]
+        cat_id = data["category"]["id"]
+
+        tok_res = client.post(
+            "/api/auth/shortcut-tokens",
+            json={"name": "iPhone 主力机", "default_ledger_id": lid},
+            headers=h,
+        ).json()
+        token = tok_res["token"]
+        anon = TestClient(client.app, base_url="http://127.0.0.1:8000")
+        bh = {"Authorization": f"Bearer {token}"}
+
+        llm_calls: list[dict] = []
+        next_reply = {"json": {}}
+
+        async def fake_complete(**kwargs):
+            llm_calls.append(kwargs)
+            return {"text": json.dumps(next_reply["json"], ensure_ascii=False), "usage": {"total_tokens": 500}}
+
+        monkeypatch.setattr(agent_llm, "complete_text", fake_complete)
+
+        # 1. 单笔高置信度截图 -> 直接入账，不污染 AI 助手对话历史，且优先采用 SHORTCUT_LLM_MODEL
+        next_reply["json"] = {
+            "is_bill": True,
+            "confidence": "high",
+            "reason": "",
+            "ledger_id": lid,
+            "items": [
+                {
+                    "kind": "expense",
+                    "date": "2026-12-20",
+                    "amount": "18.50",
+                    "source_account_id": acc_id,
+                    "destination_account_id": None,
+                    "category_id": cat_id,
+                    "memo": "瑞幸咖啡 生椰拿铁",
+                }
+            ],
+        }
+        r1 = anon.post(
+            "/api/shortcut/bookkeep",
+            files={"image": ("bill1.png", PNG_1X1, "image/png")},
+            headers=bh,
+        )
+        assert r1.status_code == 200, r1.text
+        b1 = r1.json()
+        assert b1["ok"] is True
+        assert b1["status"] == "recorded"
+        assert b1["duplicate_skipped"] is False
+        assert "18.50" in b1["summary"]
+        assert "零钱通" in b1["detail"]
+        assert llm_calls[0]["model"] == "gpt-4o-mini"
+        tx_id = b1["transactions"][0]["transaction_id"]
+
+        # 流水已落库 + 审计日志含 actor_user_id + AI 聊天记录保持干净
+        txs = client.get(f"/api/ledgers/{lid}/transactions").json()["items"]
+        assert len(txs) == 1 and txs[0]["id"] == tx_id
+        with db.reading(path) as c:
+            aud = c.execute("SELECT actor_user_id FROM audit_events WHERE entity_id=?", (tx_id,)).fetchone()
+            assert aud["actor_user_id"] == data["user_id"]
+        assert client.get("/api/agent/session").json()["messages"] == []
+
+        # 2. 5 分钟内重复上传同一张截图 -> 自动跳过，不再次调用 LLM，也不重复记账
+        r_dup = anon.post(
+            "/api/shortcut/bookkeep",
+            files={"image": ("bill1.png", PNG_1X1, "image/png")},
+            headers=bh,
+        )
+        assert r_dup.status_code == 200
+        assert r_dup.json()["duplicate_skipped"] is True
+        assert len(llm_calls) == 1
+        assert len(client.get(f"/api/ledgers/{lid}/transactions").json()["items"]) == 1
+
+        # 3. 10 分钟内通过快捷指令撤销该笔流水
+        r_undo = anon.post("/api/shortcut/undo", json={"transaction_id": tx_id}, headers=bh)
+        assert r_undo.status_code == 200, r_undo.text
+        assert r_undo.json()["status"] == "voided"
+        assert len(client.get(f"/api/ledgers/{lid}/transactions").json()["items"]) == 0
+
+        # 4. 多笔账单截图 -> 自动生成待确认卡片并推送到网页 AI 助手会话，待用户确认后落库
+        next_reply["json"] = {
+            "is_bill": True,
+            "confidence": "high",
+            "reason": "",
+            "ledger_id": lid,
+            "items": [
+                {
+                    "kind": "expense",
+                    "date": "2026-12-20",
+                    "amount": "12.00",
+                    "source_account_id": acc_id,
+                    "destination_account_id": None,
+                    "category_id": cat_id,
+                    "memo": "早餐",
+                },
+                {
+                    "kind": "expense",
+                    "date": "2026-12-20",
+                    "amount": "28.00",
+                    "source_account_id": acc_id,
+                    "destination_account_id": None,
+                    "category_id": cat_id,
+                    "memo": "午餐",
+                },
+            ],
+        }
+        r_multi = anon.post(
+            "/api/shortcut/bookkeep",
+            files={"image": ("bill_multi.png", PNG_1X1_ALT, "image/png")},
+            headers=bh,
+        )
+        assert r_multi.status_code == 200, r_multi.text
+        bm = r_multi.json()
+        assert bm["ok"] is True
+        assert bm["status"] == "need_confirm"
+        action_id = bm["action_id"]
+        assert len(client.get(f"/api/ledgers/{lid}/transactions").json()["items"]) == 0
+
+        # 网页 AI 助手会话中已出现待确认卡片，点击确认后 2 笔全部入账
+        sess = client.get("/api/agent/session").json()
+        assert len(sess["messages"]) == 1
+        assert sess["messages"][0]["cards"][0]["action_id"] == action_id
+        conf = client.post(f"/api/agent/actions/{action_id}/confirm", headers=h)
+        assert conf.status_code == 200
+        assert len(client.get(f"/api/ledgers/{lid}/transactions").json()["items"]) == 2
+
+        # 5. 非账单图片返回友好提示；非法非图片字节被 400 拒绝
+        next_reply["json"] = {"is_bill": False, "confidence": "low", "reason": "这是一张风景照", "items": []}
+        r_not_bill = anon.post(
+            "/api/shortcut/bookkeep",
+            files={"image": ("photo.png", PNG_1X1, "image/png")},
+            data={"note": "试试这张"},
+            headers=bh,
+        )
+        assert r_not_bill.status_code == 200
+        assert r_not_bill.json()["ok"] is False
+        assert r_not_bill.json()["status"] == "not_a_bill"
+
+        r_bad_file = anon.post(
+            "/api/shortcut/bookkeep",
+            files={"image": ("evil.png", b"<svg onload=alert(1)>", "image/png")},
+            headers=bh,
+        )
+        assert r_bad_file.status_code == 422
+
+
+def test_shortcut_recent_habits_and_cross_ledger_duplicate_detection(tmp_path, monkeypatch):
+    """快捷指令应注入近期历史流水作为习惯参考，并能检测跨同币种账本的疑似重复流水。"""
+    monkeypatch.setenv("LLM_BASE_URL", "https://api.openai.com/v1")
+    monkeypatch.setenv("LLM_API_KEY", "sk-shortcut-habit-1234")
+    monkeypatch.setenv("LLM_MODEL", "gpt-4o-mini")
+    path, client = _setup(tmp_path, "shortcut_habit.sqlite3")
+
+    with client:
+        data = _seed(path, client, "habit_owner")
+        h = data["headers"]
+        lid1 = data["ledger"]["id"]
+        acc1_id = data["account"]["id"]
+        cat1_id = data["category"]["id"]
+
+        # 新建第二本同币种账本「恋爱」并创建分类
+        ledger2 = client.post("/api/ledgers", json={"name": "恋爱", "currency": "CNY"}, headers=h).json()
+        lid2 = ledger2["id"]
+        cat2_id = client.post(
+            f"/api/ledgers/{lid2}/categories",
+            json={"external_key": "date_food", "name": "约会餐饮", "kind": "expense", "icon": "fruit"},
+            headers=h,
+        ).json()["item"]["id"]
+        # 读取第二本账本共享到的「零钱通」账户 ID
+        acc2_list = client.get(f"/api/ledgers/{lid2}/accounts").json()
+        acc2_id = next(a["id"] for a in acc2_list if a["name"] == "零钱通")
+
+        # 先在「日常」记一笔 2026-12-20 支出 36.00 零钱通（瑞幸咖啡）
+        tx_res = client.post(
+            f"/api/ledgers/{lid1}/transactions",
+            json={
+                "external_key": "seed-1",
+                "kind": "expense",
+                "date": "2026-12-20",
+                "amount": "36.00",
+                "source_account_id": acc1_id,
+                "category_id": cat1_id,
+                "memo": "瑞幸咖啡 拿铁",
+            },
+            headers=h,
+        )
+        assert tx_res.status_code == 200, tx_res.text
+
+        token = client.post(
+            "/api/auth/shortcut-tokens",
+            json={"name": "iPhone", "default_ledger_id": lid2},
+            headers=h,
+        ).json()["token"]
+        anon = TestClient(client.app, base_url="http://127.0.0.1:8000")
+        bh = {"Authorization": f"Bearer {token}"}
+
+        captured_prompts: list[str] = []
+
+        async def fake_complete(**kwargs):
+            captured_prompts.append(kwargs["messages"][0]["content"])
+            return {
+                "text": json.dumps(
+                    {
+                        "is_bill": True,
+                        "confidence": "high",
+                        "reason": "",
+                        "ledger_id": lid2,
+                        "items": [
+                            {
+                                "kind": "expense",
+                                "date": "2026-12-20",
+                                "amount": "36.00",
+                                "source_account_id": acc2_id,
+                                "destination_account_id": None,
+                                "category_id": cat2_id,
+                                "memo": "瑞幸咖啡",
+                            }
+                        ],
+                    },
+                    ensure_ascii=False,
+                ),
+                "usage": {"total_tokens": 500},
+            }
+
+        monkeypatch.setattr(agent_llm, "complete_text", fake_complete)
+
+        resp = anon.post(
+            "/api/shortcut/bookkeep",
+            files={"image": ("dup_cross.png", PNG_1X1, "image/png")},
+            headers=bh,
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+
+        # 1. 近期真实记账样本已注入到模型提示词中
+        assert "用户近期真实记账样本" in captured_prompts[0]
+        assert "瑞幸咖啡 拿铁" in captured_prompts[0]
+        assert "餐饮日常" in captured_prompts[0]
+
+        # 2. 检测到「日常」账本已有同日同金额同账户流水 -> 自动降级为待确认卡片，不直接入账
+        assert body["ok"] is True
+        assert body["status"] == "need_confirm"
+        assert body["duplicate_warning"] is True
+        assert "日常" in body["detail"]
+        assert len(client.get(f"/api/ledgers/{lid2}/transactions").json()["items"]) == 0
+

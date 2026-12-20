@@ -1,7 +1,7 @@
 """严格Host/来源边界，财务与认证响应禁止缓存；从不信任转发来源头。"""
 from starlette.responses import JSONResponse
 
-from . import read_access
+from . import read_access, shortcut_access
 
 
 class RequestSecurityMiddleware:
@@ -36,6 +36,11 @@ class RequestSecurityMiddleware:
             for name, value in headers if name == b'authorization'
         ):
             return await JSONResponse({'detail': '只读令牌仅适用于 v1 查询'}, status_code=401)(scope, receive, protected)
+        if api and not scope['path'].startswith(shortcut_access.API_PREFIX + '/') and any(
+            shortcut_access.is_shortcut_authorization(value.decode('latin1'))
+            for name, value in headers if name == b'authorization'
+        ):
+            return await JSONResponse({'detail': '快捷指令令牌仅适用于快捷指令接口'}, status_code=401)(scope, receive, protected)
         if scope['path'].startswith('/static/') and scope['path'].lower().endswith('.html'):
             return await JSONResponse({'detail':'页面请从根入口访问'},status_code=403)(scope,receive,protected)
         return await self.app(scope, receive, protected)

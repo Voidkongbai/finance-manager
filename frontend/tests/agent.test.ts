@@ -5,6 +5,7 @@ import { parseMarkdown } from '../src/utils/markdown'
 import MarkdownBlocks from '../src/components/MarkdownBlocks.vue'
 import AgentChat from '../src/components/AgentChat.vue'
 import AgentSettingsModal from '../src/components/AgentSettingsModal.vue'
+import SecurityView from '../src/views/SecurityView.vue'
 import { agent, resetAgentState } from '../src/composables/agent'
 
 describe('Agent Markdown 与交互卡片', () => {
@@ -543,6 +544,84 @@ describe('Agent Markdown 与交互卡片', () => {
     expect((chatBodies[0].images as Array<{ media_type: string }>)[0].media_type).toBe('image/png')
     expect(wrapper.findAll('.agent-msg-user .agent-msg-image-btn img')).toHaveLength(1)
     expect(wrapper.text()).toContain('已识别微信零钱通餐饮支出 18.00 元。')
+    vi.unstubAllGlobals()
+  })
+
+  it('安全页支持生成与吊销 iPhone 快捷指令令牌并展示一次性明文与配置步骤', async () => {
+    const tokenRows: Array<Record<string, unknown>> = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input)
+        const method = (init?.method || 'GET').toUpperCase()
+        if (url.endsWith('/api/auth/shortcut-tokens') && method === 'GET') {
+          return new Response(JSON.stringify({ items: tokenRows }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          })
+        }
+        if (url.endsWith('/api/auth/shortcut-tokens') && method === 'POST') {
+          const created = {
+            id: 'tok-1',
+            name: '我的 iPhone 17',
+            default_ledger_id: null,
+            default_ledger_name: '',
+            token: 'fm_shortcut_v1_abcdefghijklmnopqrstuvwxyz1234567890ABCDEFG',
+            created_at: '2026-12-20T06:20:00Z',
+            last_used_at: null,
+            revoked_at: null,
+            active: true,
+          }
+          tokenRows.splice(0, tokenRows.length, { ...created, token: undefined })
+          return new Response(JSON.stringify(created), {
+            status: 201,
+            headers: { 'Content-Type': 'application/json' },
+          })
+        }
+        if (url.includes('/api/auth/shortcut-tokens/tok-1') && method === 'DELETE') {
+          tokenRows[0].active = false
+          return new Response(JSON.stringify({ ok: true }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          })
+        }
+        return new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } })
+      }),
+    )
+
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/security', component: SecurityView },
+        { path: '/login', component: { template: '<div />' } },
+      ],
+    })
+    await router.push('/security')
+    await router.isReady()
+
+    const wrapper = mount(SecurityView, { global: { plugins: [router] } })
+    await vi.waitFor(() => expect(wrapper.text()).toContain('暂无快捷指令令牌'))
+
+    await wrapper.find('input[name="shortcut_token_name"]').setValue('我的 iPhone 17')
+    await wrapper.find('#shortcut-token-form').trigger('submit')
+
+    await vi.waitFor(() => expect(wrapper.find('.shortcut-secret-box').exists()).toBe(true))
+    expect(wrapper.text()).toContain('fm_shortcut_v1_abcdefghijklmnopqrstuvwxyz1234567890ABCDEFG')
+    expect(wrapper.text()).toContain('/api/shortcut/bookkeep')
+    expect(wrapper.findAll('.shortcut-token-item')).toHaveLength(1)
+
+    // 点击吊销 -> 二次确认吊销
+    const revokeBtn = wrapper
+      .findAll('.shortcut-token-actions button')
+      .find((b) => b.text().trim() === '吊销')
+    await revokeBtn!.trigger('click')
+    const confirmBtn = wrapper
+      .findAll('.shortcut-token-actions button')
+      .find((b) => b.text().trim() === '确认吊销')
+    await confirmBtn!.trigger('click')
+
+    await vi.waitFor(() => expect(wrapper.text()).toContain('已吊销该快捷指令令牌'))
+    expect(wrapper.find('.shortcut-secret-box').exists()).toBe(false)
     vi.unstubAllGlobals()
   })
 })

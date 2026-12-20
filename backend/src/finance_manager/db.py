@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 audit_actor = ContextVar("audit_actor", default=None)
 SCHEMA_V1 = """
 CREATE TABLE ledgers (
@@ -293,7 +293,36 @@ ALTER TABLE agent_configs ADD COLUMN context_limit INTEGER NOT NULL DEFAULT 2000
 INSERT INTO schema_migrations VALUES(10,strftime('%Y-%m-%dT%H:%M:%SZ','now'));
 PRAGMA user_version=10;
 """
-MIGRATIONS = (SCHEMA_V1, MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5, MIGRATION_6, MIGRATION_7, MIGRATION_8, MIGRATION_9, MIGRATION_10)
+MIGRATION_11 = """
+CREATE TABLE shortcut_tokens (
+ id TEXT PRIMARY KEY,
+ token_hash TEXT NOT NULL UNIQUE,
+ user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ credential_version INTEGER NOT NULL,
+ name TEXT NOT NULL,
+ default_ledger_id TEXT REFERENCES ledgers(id) ON DELETE SET NULL,
+ created_at TEXT NOT NULL,
+ last_used_at TEXT,
+ revoked_at INTEGER
+);
+CREATE INDEX shortcut_token_user ON shortcut_tokens(user_id,revoked_at,created_at);
+CREATE TABLE shortcut_runs (
+ id TEXT PRIMARY KEY,
+ token_id TEXT NOT NULL REFERENCES shortcut_tokens(id) ON DELETE CASCADE,
+ user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ image_sha256 TEXT NOT NULL,
+ status TEXT NOT NULL,
+ response_json TEXT NOT NULL,
+ transaction_id TEXT,
+ ledger_id TEXT,
+ created_at INTEGER NOT NULL
+);
+CREATE INDEX shortcut_run_dedupe ON shortcut_runs(user_id,image_sha256,created_at);
+CREATE INDEX shortcut_run_rate ON shortcut_runs(token_id,created_at);
+INSERT INTO schema_migrations VALUES(11,strftime('%Y-%m-%dT%H:%M:%SZ','now'));
+PRAGMA user_version=11;
+"""
+MIGRATIONS = (SCHEMA_V1, MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5, MIGRATION_6, MIGRATION_7, MIGRATION_8, MIGRATION_9, MIGRATION_10, MIGRATION_11)
 SCHEMA = "".join(MIGRATIONS)
 
 
