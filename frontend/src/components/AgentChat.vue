@@ -457,7 +457,9 @@ function displayPendingTitle(card: PendingActionCard): string {
                     </div>
                   </div>
                   <div class="agent-card-inline-meta">
-                    <span>{{ card.date }}</span>
+                    <span>{{
+                      card.occurred_time ? `${card.date} ${card.occurred_time}` : card.date
+                    }}</span>
                     <span v-if="card.category_name">{{ card.category_name }}</span>
                     <span v-if="card.account_text">{{ card.account_text }}</span>
                     <span v-if="card.memo">{{ card.memo }}</span>

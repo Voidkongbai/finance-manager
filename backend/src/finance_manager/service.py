@@ -56,12 +56,45 @@ def transaction_output(row, archived_names=None):
     return row
 
 
+def _has_times_table(c) -> bool:
+    return c.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='transaction_times'"
+    ).fetchone() is not None
+
+
+def _transaction_times_map(c, tx_ids) -> dict[str, str]:
+    ids = sorted({tid for tid in tx_ids if tid})
+    if not ids or not _has_times_table(c):
+        return {}
+    return dict(c.execute(
+        "SELECT transaction_id, occurred_time FROM transaction_times "
+        "WHERE transaction_id IN (SELECT value FROM json_each(?))",
+        (json.dumps(ids),),
+    ).fetchall())
+
+
+def _set_transaction_time(c, transaction_id: str, occurred_time: str | None) -> None:
+    if not _has_times_table(c):
+        return
+    if occurred_time:
+        c.execute(
+            "INSERT INTO transaction_times(transaction_id,occurred_time) VALUES(?,?) "
+            "ON CONFLICT(transaction_id) DO UPDATE SET occurred_time=excluded.occurred_time",
+            (transaction_id, occurred_time),
+        )
+    else:
+        c.execute("DELETE FROM transaction_times WHERE transaction_id=?", (transaction_id,))
+
+
 def transaction_outputs(c, rows):
     rows = [dict(row) for row in rows]
     account_ids = {
         row[field] for row in rows for field in ("source_account_id", "destination_account_id") if row[field]
     }
     names = accounts.archived_names(c, account_ids)
+    times = _transaction_times_map(c, (row["id"] for row in rows))
+    for row in rows:
+        row.setdefault("occurred_time", times.get(row["id"]))
     originals = {row["refund_of_id"] for row in rows if row["refund_of_id"]}
     if originals:
         kinds = dict(c.execute(
@@ -119,6 +152,9 @@ TRANSACTION_FIELDS = (
 
 def fingerprint(values):
     fields = {key: values[key] for key in TRANSACTION_FIELDS}
+    occurred_time = values["occurred_time"] if "occurred_time" in values.keys() else None
+    if occurred_time:
+        fields["occurred_time"] = occurred_time
     return hashlib.sha256(json.dumps(fields, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
@@ -194,12 +230,14 @@ def create_transaction(c, ledger_id, data: TransactionIn, *, imported_status="ac
     original = transaction_values(c, ledger_id, values, old, imported_archive_ids)
     digest = fingerprint(values)
     if old:
+        old_dict = dict(old)
+        old_dict["occurred_time"] = _transaction_times_map(c, [old["id"]]).get(old["id"])
         if exact_state:
-            if fingerprint(old) != digest:
+            if fingerprint(old_dict) != digest:
                 raise DomainError("交易外部键已存在且当前内容不同", 409)
             if old["status"] != imported_status or old["void_reason"] != void_reason:
                 raise DomainError("交易幂等键相同但作废状态/原因不同", 409)
-        elif old["fingerprint"] != digest and fingerprint(old) != digest:
+        elif old["fingerprint"] != digest and fingerprint(old_dict) != digest:
             if original and values["category_id"] != original["category_id"]:
                 raise DomainError("退款分类必须与原流水相同")
             raise DomainError("交易幂等键已存在且内容不同", 409)
@@ -214,18 +252,23 @@ def create_transaction(c, ledger_id, data: TransactionIn, *, imported_status="ac
        category_id,refund_of_id,memo,status,void_reason,fingerprint,created_at,voided_at)
       VALUES(:id,:ledger_id,:external_key,:kind,:date,:amount_cents,:source_account_id,:destination_account_id,
        :category_id,:refund_of_id,:memo,:status,:void_reason,:fingerprint,:created_at,:voided_at)""", row)
+    if values.get("occurred_time"):
+        _set_transaction_time(c, row["id"], values["occurred_time"])
     item = transaction_outputs(c, [row])[0]
     audit(c, ledger_id, row["id"], "transaction.import" if exact_state else "transaction.create", item)
     return item, True
 
 
 def transaction_detail(c, ledger_id, row):
-    item = transaction_outputs(c, [row])[0]
-    item["revision"] = fingerprint(row)
-    if row["kind"] in {"income", "expense"}:
-        refunded, _ = refund_totals(c, ledger_id, row["id"])
+    row_dict = dict(row)
+    if "occurred_time" not in row_dict:
+        row_dict["occurred_time"] = _transaction_times_map(c, [row_dict["id"]]).get(row_dict["id"])
+    item = transaction_outputs(c, [row_dict])[0]
+    item["revision"] = fingerprint(row_dict)
+    if row_dict["kind"] in {"income", "expense"}:
+        refunded, _ = refund_totals(c, ledger_id, row_dict["id"])
         item["refunded_amount"] = display(refunded)
-        item["refundable_amount"] = display(row["amount_cents"] - refunded if row["status"] == "active" else 0)
+        item["refundable_amount"] = display(row_dict["amount_cents"] - refunded if row_dict["status"] == "active" else 0)
     return item
 
 
@@ -233,6 +276,7 @@ def update_transaction(c, ledger_id, transaction_id, data: TransactionUpdate):
     row = scoped(c, "transactions", ledger_id, transaction_id)
     if row["status"] != "active":
         raise DomainError("已作废流水只能查看", 409)
+    row["occurred_time"] = _transaction_times_map(c, [transaction_id]).get(transaction_id)
     values = {
         **row, **data.model_dump(exclude={"revision", "amount"}),
         "amount_cents": money(data.amount),
@@ -254,6 +298,7 @@ def update_transaction(c, ledger_id, transaction_id, data: TransactionUpdate):
     c.execute("""UPDATE transactions SET date=:date,amount_cents=:amount_cents,memo=:memo,
                  category_id=:category_id,source_account_id=:source_account_id,
                  destination_account_id=:destination_account_id WHERE id=:id""", values)
+    _set_transaction_time(c, transaction_id, values.get("occurred_time"))
     audit(c, ledger_id, transaction_id, "transaction.update", {
         "before": transaction_output(row), "after": transaction_output(values),
     })
@@ -304,8 +349,21 @@ def list_transactions(c, ledger_id, *, start_date=None, end_date=None, kind=None
         scoped(c, "categories", ledger_id, category_id)
     where = " AND ".join(conditions)
     total = c.execute(f"SELECT COUNT(*) FROM transactions WHERE {where}", args).fetchone()[0]
-    ordering = "date DESC, id DESC" if sort == "newest" else "date, id"
-    rows = c.execute(f"SELECT * FROM transactions WHERE {where} ORDER BY {ordering} LIMIT ? OFFSET ?", [*args, limit, offset])
+    if _has_times_table(c):
+        ordering = (
+            "transactions.date DESC, COALESCE(tt.occurred_time, '') DESC, transactions.id DESC"
+            if sort == "newest"
+            else "transactions.date, COALESCE(tt.occurred_time, ''), transactions.id"
+        )
+        rows = c.execute(
+            f"SELECT transactions.*, tt.occurred_time FROM transactions "
+            f"LEFT JOIN transaction_times AS tt ON tt.transaction_id = transactions.id "
+            f"WHERE {where} ORDER BY {ordering} LIMIT ? OFFSET ?",
+            [*args, limit, offset],
+        )
+    else:
+        ordering = "date DESC, id DESC" if sort == "newest" else "date, id"
+        rows = c.execute(f"SELECT * FROM transactions WHERE {where} ORDER BY {ordering} LIMIT ? OFFSET ?", [*args, limit, offset])
     return {"total": total, "limit": limit, "offset": offset, "items": transaction_outputs(c, rows)}
 
 

@@ -138,12 +138,30 @@ def iso_date(value: str) -> str:
     return value
 
 
+def iso_time(value: str | None) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ValueError("时间须为 HH:MM（24小时制）")
+    cleaned = value.strip()
+    if not cleaned:
+        return None
+    match = re.fullmatch(r"([01][0-9]|2[0-3]):([0-5][0-9])(?::([0-5][0-9]))?", cleaned)
+    if not match:
+        raise ValueError("时间须为 HH:MM（24小时制）")
+    return f"{match.group(1)}:{match.group(2)}"
+
+
 def positive_amount(value: str) -> str:
     return display(money(value))
 
 
 class TransactionFields(Input):
     date: str
+    occurred_time: str | None = Field(
+        default=None,
+        description="可选交易时间 HH:MM（24小时制；传入 HH:MM:SS 时自动精确到分钟）。",
+    )
     amount: str
     source_account_id: str | None = Field(
         default=None, min_length=1, max_length=80, description="支出及收入退回可省略或传 null，转账和还款必填。",
@@ -157,6 +175,7 @@ class TransactionFields(Input):
 
     _amount = field_validator("amount")(positive_amount)
     _date = field_validator("date")(iso_date)
+    _time = field_validator("occurred_time")(iso_time)
 
 
 class TransactionIn(TransactionFields, Keyed):

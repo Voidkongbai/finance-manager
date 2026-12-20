@@ -62,6 +62,7 @@ FIELD_LABELS = {
     "emoji": "图标",
     "tags": "标签",
     "note": "备注",
+    "occurred_time": "时间",
 }
 
 
@@ -208,6 +209,7 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
                             "properties": {
                                 "kind": {"type": "string", "enum": ["income", "expense", "transfer", "repayment", "refund"]},
                                 "date": {"type": "string", "description": "记账日期 YYYY-MM-DD"},
+                                "occurred_time": {"type": ["string", "null"], "description": "交易时间 HH:MM（24小时制，精确到分钟，选填；若截图或描述包含时分秒则截断为 HH:MM）"},
                                 "amount": {"type": "string", "description": "正数金额字符串，最多两位小数，如 33.56"},
                                 "source_account_id": {"type": ["string", "null"], "description": "支出/转账/还款/收入退回的流出账户 ID"},
                                 "destination_account_id": {"type": ["string", "null"], "description": "收入/转账/还款/支出退款的流入账户 ID"},
@@ -255,6 +257,7 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
                     "ledger_id": {"type": "string"},
                     "transaction_id": {"type": "string"},
                     "date": {"type": "string"},
+                    "occurred_time": {"type": ["string", "null"], "description": "交易时间 HH:MM（24小时制，选填）"},
                     "amount": {"type": "string"},
                     "source_account_id": {"type": ["string", "null"]},
                     "destination_account_id": {"type": ["string", "null"]},
@@ -560,6 +563,7 @@ def _build_tx_model(raw: dict[str, Any]) -> TransactionIn:
         "external_key": raw.get("external_key") or f"agent-{uuid4().hex[:16]}",
         "kind": raw.get("kind"),
         "date": date_str,
+        "occurred_time": raw.get("occurred_time") or None,
         "amount": amount_str,
         "source_account_id": raw.get("source_account_id") or None,
         "destination_account_id": raw.get("destination_account_id") or None,
@@ -588,6 +592,7 @@ def _record_tx_card(c, ledger: dict[str, Any], item: dict[str, Any]) -> dict[str
         "kind": item["kind"],
         "kind_label": KIND_LABELS.get(item["kind"], item["kind"]),
         "date": item["date"],
+        "occurred_time": item.get("occurred_time") or None,
         "amount": item["amount"],
         "category_name": cat["name"] if cat else "",
         "account_text": _describe_accounts(item["kind"], src_name, dst_name),
@@ -636,6 +641,7 @@ def _execute_action_payload(c, user_id: str, action_type: str, payload: dict[str
         merged = {
             "revision": detail["revision"],
             "date": patch.get("date", detail["date"]),
+            "occurred_time": patch["occurred_time"] if "occurred_time" in patch else detail.get("occurred_time"),
             "amount": _normalize_money_str(patch.get("amount", detail["amount"])),
             "source_account_id": patch["source_account_id"] if "source_account_id" in patch else detail["source_account_id"],
             "destination_account_id": patch["destination_account_id"] if "destination_account_id" in patch else detail["destination_account_id"],
@@ -1064,6 +1070,7 @@ def dispatch_tool(
                 where = " AND ".join(conditions)
                 join_sql = """
                     FROM transactions AS t
+                    LEFT JOIN transaction_times AS tt ON tt.transaction_id=t.id
                     LEFT JOIN categories AS cat ON cat.id=t.category_id AND cat.ledger_id=t.ledger_id
                     LEFT JOIN account_links AS src_l ON src_l.account_id=t.source_account_id
                     LEFT JOIN shared_accounts AS src_s ON src_s.id=src_l.shared_account_id
@@ -1071,9 +1078,13 @@ def dispatch_tool(
                     LEFT JOIN shared_accounts AS dst_s ON dst_s.id=dst_l.shared_account_id
                 """
                 total = c.execute(f"SELECT COUNT(*) {join_sql} WHERE {where}", params).fetchone()[0]
-                ordering = "t.date DESC, t.id DESC" if sort == "newest" else "t.date ASC, t.id ASC"
+                ordering = (
+                    "t.date DESC, COALESCE(tt.occurred_time, '') DESC, t.id DESC"
+                    if sort == "newest"
+                    else "t.date ASC, COALESCE(tt.occurred_time, '') ASC, t.id ASC"
+                )
                 rows = c.execute(
-                    f"SELECT t.* {join_sql} WHERE {where} ORDER BY {ordering} LIMIT ?",
+                    f"SELECT t.*, tt.occurred_time {join_sql} WHERE {where} ORDER BY {ordering} LIMIT ?",
                     [*params, limit],
                 ).fetchall()
                 items = service.transaction_outputs(c, rows)
@@ -1088,6 +1099,7 @@ def dispatch_tool(
                         "id": it["id"],
                         "kind": it["kind"],
                         "date": it["date"],
+                        "occurred_time": it.get("occurred_time"),
                         "amount": it["amount"],
                         "category_id": it.get("category_id"),
                         "category_name": cat["name"] if cat else None,
@@ -1218,8 +1230,9 @@ def dispatch_tool(
                         cat = cat_map.get(item.get("category_id") or "")
                         src_name = acc_map.get(item.get("source_account_id") or "")
                         dst_name = acc_map.get(item.get("destination_account_id") or "")
+                        time_part = f" {item['occurred_time']}" if item.get("occurred_time") else ""
                         details.append(
-                            f"{item['date']} · {KIND_LABELS.get(item['kind'], item['kind'])} "
+                            f"{item['date']}{time_part} · {KIND_LABELS.get(item['kind'], item['kind'])} "
                             f"{ledger['currency']} {item['amount']} · "
                             f"{(cat['name'] + ' · ') if cat else ''}"
                             f"{_describe_accounts(item['kind'], src_name, dst_name)}"
@@ -1426,7 +1439,7 @@ def dispatch_tool(
 
             if action == "update":
                 patch: dict[str, Any] = {}
-                for field in ("date", "amount", "source_account_id", "destination_account_id", "category_id", "memo"):
+                for field in ("date", "occurred_time", "amount", "source_account_id", "destination_account_id", "category_id", "memo"):
                     if field in args and args[field] is not None:
                         patch[field] = args[field]
                 if not patch:
@@ -1437,6 +1450,8 @@ def dispatch_tool(
                     changes_desc = []
                     if "date" in patch and patch["date"] != old_detail["date"]:
                         changes_desc.append(f"日期：{old_detail['date']} → {patch['date']}")
+                    if "occurred_time" in patch and patch["occurred_time"] != old_detail.get("occurred_time"):
+                        changes_desc.append(f"时间：{old_detail.get('occurred_time') or '未记录'} → {patch['occurred_time'] or '空'}")
                     if "amount" in patch:
                         new_amt = _normalize_money_str(patch["amount"])
                         if new_amt != old_detail["amount"]:

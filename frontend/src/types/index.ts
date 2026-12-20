@@ -41,6 +41,7 @@ export interface Transaction {
   external_key: string
   kind: Kind
   date: string
+  occurred_time?: string | null
   amount: Money
   source_account_id: string | null
   destination_account_id: string | null
@@ -61,6 +62,7 @@ export interface TransactionDetail extends Transaction {
 export interface TransactionInput {
   kind: Kind
   date: string
+  occurred_time?: string | null
   amount: Money
   source_account_id?: string
   destination_account_id?: string

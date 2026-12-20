@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 12
 audit_actor = ContextVar("audit_actor", default=None)
 SCHEMA_V1 = """
 CREATE TABLE ledgers (
@@ -322,7 +322,16 @@ CREATE INDEX shortcut_run_rate ON shortcut_runs(token_id,created_at);
 INSERT INTO schema_migrations VALUES(11,strftime('%Y-%m-%dT%H:%M:%SZ','now'));
 PRAGMA user_version=11;
 """
-MIGRATIONS = (SCHEMA_V1, MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5, MIGRATION_6, MIGRATION_7, MIGRATION_8, MIGRATION_9, MIGRATION_10, MIGRATION_11)
+MIGRATION_12 = """
+CREATE TABLE transaction_times (
+ transaction_id TEXT PRIMARY KEY REFERENCES transactions(id) ON DELETE CASCADE,
+ occurred_time TEXT NOT NULL
+  CHECK(length(occurred_time)=5 AND substr(occurred_time,3,1)=':')
+);
+INSERT INTO schema_migrations VALUES(12,strftime('%Y-%m-%dT%H:%M:%SZ','now'));
+PRAGMA user_version=12;
+"""
+MIGRATIONS = (SCHEMA_V1, MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5, MIGRATION_6, MIGRATION_7, MIGRATION_8, MIGRATION_9, MIGRATION_10, MIGRATION_11, MIGRATION_12)
 SCHEMA = "".join(MIGRATIONS)
 
 

@@ -1036,6 +1036,13 @@ table {
   color: var(--danger);
   background: var(--danger-tint);
 }
+.entry-time {
+  margin-inline-start: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
 .entry-amount {
   grid-area: amount;
   justify-self: end;

@@ -27,6 +27,7 @@ const loading = ref(true)
 const error = ref('')
 const notice = ref('')
 const date = ref('')
+const occurredTime = ref('')
 const amount = ref('')
 const memo = ref('')
 const category = ref('')
@@ -58,6 +59,7 @@ const title = computed(() => {
 function populate(item: TransactionDetail) {
   row.value = item
   date.value = item.date
+  occurredTime.value = item.occurred_time ?? ''
   amount.value = item.amount
   memo.value = item.memo
   category.value = item.category_id ?? ''
@@ -102,6 +104,7 @@ async function saveEdit() {
   const payload = {
     revision: row.value.revision,
     date: date.value,
+    occurred_time: occurredTime.value || null,
     amount: amount.value.trim(),
     memo: memo.value,
     category_id: categories.value.length ? category.value : null,
@@ -189,7 +192,8 @@ async function save(action: Parameters<typeof mutate>[0]) {
     <template v-else>
       <p class="hint transaction-summary">
         {{ row.kind === 'refund' ? (incomeRefund ? '收入退回' : '支出退款') : kindNames[row.kind] }}
-        · {{ row.date }} · {{ money(row.amount) }} {{ currentBook()?.currency }}
+        · {{ row.occurred_time ? `${row.date} ${row.occurred_time}` : row.date }} ·
+        {{ money(row.amount) }} {{ currentBook()?.currency }}
       </p>
       <dl v-if="row.status === 'void'" class="transaction-details">
         <dt>分类</dt>
@@ -211,6 +215,9 @@ async function save(action: Parameters<typeof mutate>[0]) {
         <form id="transaction-edit-form" @submit.prevent="saveEdit">
           <fieldset class="form-grid" :disabled="ledger.writing">
             <label>发生日期<input v-model="date" name="date" type="date" required /></label>
+            <label
+              >发生时间（选填）<input v-model="occurredTime" name="occurred_time" type="time"
+            /></label>
             <label
               >金额<input
                 v-model="amount"

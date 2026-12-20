@@ -196,3 +196,35 @@ it('作废流水只显示详情，收入退回以流出金额展示', async () =
     view.unmount()
   }
 })
+
+it('支持在流水列表展示精确到分钟的时间并在编辑表单中修改', async () => {
+  const item: TransactionDetail = {
+    ...transaction('expense'),
+    occurred_time: '14:46',
+  }
+  const fetch = vi.fn(async (path: string, options?: RequestInit) => {
+    if (options?.method === 'PUT') {
+      return Response.json({ ...item, occurred_time: '15:20', revision: 'edited-time' })
+    }
+    if (path.endsWith('/existing')) return Response.json(item)
+    return Response.json([])
+  })
+  vi.stubGlobal('fetch', fetch)
+  const view = mountRows(item)
+  try {
+    expect(view.find('.entry-time').text()).toBe('14:46')
+    await view.get('button.entry-row').trigger('click')
+    await flushPromises()
+    expect(view.get('.transaction-summary').text()).toContain('2026-01-10 14:46')
+    const timeInput = view.get<HTMLInputElement>('#transaction-edit-form [name=occurred_time]')
+    expect(timeInput.element.value).toBe('14:46')
+    await timeInput.setValue('15:20')
+    await view.get('#transaction-edit-form').trigger('submit')
+    await flushPromises()
+    const putCall = fetch.mock.calls.find(([, options]) => options?.method === 'PUT')
+    expect(JSON.parse(String(putCall?.[1]?.body))).toMatchObject({ occurred_time: '15:20' })
+    expect(view.get('.transaction-summary').text()).toContain('2026-01-10 15:20')
+  } finally {
+    view.unmount()
+  }
+})

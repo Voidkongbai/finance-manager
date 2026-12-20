@@ -165,6 +165,7 @@ def _build_shortcut_prompt(
     {{
       "kind": "expense" | "income" | "transfer" | "repayment",
       "date": "YYYY-MM-DD",
+      "occurred_time": "HH:MM（24小时制精确到分钟，如截图含秒 14:46:23 则截断为 14:46；图中无具体时间则为 null）",
       "amount": "精确两位小数字符串，例如 18.50",
       "source_account_id": "真实资金账户 id 或 null",
       "destination_account_id": "真实资金账户 id 或 null",
@@ -229,16 +230,17 @@ def _resolve_category_id(raw: Any, kind: str, categories: list[dict[str, Any]]) 
 
 def _load_recent_habit_examples(c, user_id: str, limit: int = 25) -> list[str]:
     rows = c.execute(
-        """SELECT l.name AS ledger_name, t.date, t.kind, t.amount_cents, t.memo,
+        """SELECT l.name AS ledger_name, t.date, tt.occurred_time, t.kind, t.amount_cents, t.memo,
                   cat.name AS category_name,
                   sa.name AS src_name, da.name AS dst_name
            FROM transactions t
            JOIN ledgers l ON l.id = t.ledger_id
+           LEFT JOIN transaction_times tt ON tt.transaction_id = t.id
            LEFT JOIN categories cat ON cat.id = t.category_id AND cat.ledger_id = t.ledger_id
            LEFT JOIN accounts sa ON sa.id = t.source_account_id AND sa.ledger_id = t.ledger_id
            LEFT JOIN accounts da ON da.id = t.destination_account_id AND da.ledger_id = t.ledger_id
            WHERE l.owner_user_id=? AND t.status='active'
-           ORDER BY t.date DESC, t.created_at DESC, t.id DESC
+           ORDER BY t.date DESC, COALESCE(tt.occurred_time, '') DESC, t.created_at DESC, t.id DESC
            LIMIT ?""",
         (user_id, limit),
     ).fetchall()
@@ -246,7 +248,8 @@ def _load_recent_habit_examples(c, user_id: str, limit: int = 25) -> list[str]:
     for r in rows:
         kind_zh = KIND_LABELS.get(r["kind"], r["kind"])
         acc_text = agent_tools._describe_accounts(r["kind"], r["src_name"], r["dst_name"])
-        parts = [r["ledger_name"], r["date"], kind_zh]
+        dt_text = f"{r['date']} {r['occurred_time']}" if r["occurred_time"] else r["date"]
+        parts = [r["ledger_name"], dt_text, kind_zh]
         if r["category_name"]:
             parts.append(r["category_name"])
         if acc_text:
@@ -256,6 +259,15 @@ def _load_recent_habit_examples(c, user_id: str, limit: int = 25) -> list[str]:
             parts.append(r["memo"][:40])
         lines.append("- " + " | ".join(parts))
     return lines
+
+
+def _minutes_of_day(hhmm: str | None) -> int | None:
+    if not hhmm or len(hhmm) != 5 or hhmm[2] != ":":
+        return None
+    try:
+        return int(hhmm[:2]) * 60 + int(hhmm[3:])
+    except ValueError:
+        return None
 
 
 def _shared_account_id(c, account_id: str | None) -> str | None:
@@ -271,14 +283,15 @@ def _shared_account_id(c, account_id: str | None) -> str | None:
 def _find_existing_duplicate_ledger(
     c, user_id: str, target_ledger: dict[str, Any], item: dict[str, Any]
 ) -> str | None:
-    """在用户全部同币种账本中查找同日、同类型、同金额（且账户不冲突）的疑似重复有效流水。"""
+    """在用户全部同币种账本中查找同日、同类型、同金额（且账户与精确到分钟的时间不冲突）的疑似重复有效流水。"""
     amount_cents = money(item["amount"])
     rows = c.execute(
-        """SELECT t.id, l.name AS ledger_name,
+        """SELECT t.id, l.name AS ledger_name, tt.occurred_time,
                   sl.shared_account_id AS src_shared, t.source_account_id,
                   dl.shared_account_id AS dst_shared, t.destination_account_id
            FROM transactions t
            JOIN ledgers l ON l.id = t.ledger_id
+           LEFT JOIN transaction_times tt ON tt.transaction_id = t.id
            LEFT JOIN account_links sl ON sl.account_id = t.source_account_id
            LEFT JOIN account_links dl ON dl.account_id = t.destination_account_id
            WHERE l.owner_user_id=? AND l.currency=? AND t.status='active'
@@ -291,13 +304,19 @@ def _find_existing_duplicate_ledger(
         return None
     src_shared = _shared_account_id(c, item.get("source_account_id"))
     dst_shared = _shared_account_id(c, item.get("destination_account_id"))
+    new_mins = _minutes_of_day(item.get("occurred_time"))
     for row in rows:
         row_src = row["src_shared"] or row["source_account_id"]
         row_dst = row["dst_shared"] or row["destination_account_id"]
         src_match = (not src_shared) or (not row_src) or (row_src == src_shared)
         dst_match = (not dst_shared) or (not row_dst) or (row_dst == dst_shared)
-        if src_match and dst_match:
-            return str(row["ledger_name"])
+        if not (src_match and dst_match):
+            continue
+        row_mins = _minutes_of_day(row["occurred_time"])
+        # 双方都有精确到分钟的时间时，仅在 ±1 分钟内视为疑似重复；明确不同时间段则放行
+        if new_mins is not None and row_mins is not None and abs(new_mins - row_mins) > 1:
+            continue
+        return str(row["ledger_name"])
     return None
 
 
@@ -311,7 +330,8 @@ def _format_single_summary(ledger: dict[str, Any], tx_view: dict[str, Any]) -> t
         parts.append(tx_view["account_name"])
     if tx_view.get("memo"):
         parts.append(tx_view["memo"])
-    parts.append(tx_view["date"])
+    dt_text = f"{tx_view['date']} {tx_view['occurred_time']}" if tx_view.get("occurred_time") else tx_view["date"]
+    parts.append(dt_text)
     return summary, " · ".join(parts)
 
 
@@ -332,6 +352,7 @@ def _format_tx_view(
         "kind": item["kind"],
         "kind_label": KIND_LABELS.get(item["kind"], item["kind"]),
         "date": item["date"],
+        "occurred_time": item.get("occurred_time") or None,
         "amount": item["amount"],
         "currency": ledger["currency"],
         "account_name": agent_tools._describe_accounts(item["kind"], src_name, dst_name),
@@ -767,10 +788,16 @@ def shortcut_router(path: str):
                         "transactions": [],
                     }
 
+            raw_time = str(raw.get("occurred_time") or "").strip()
+            if raw_time:
+                m_time = re.search(r"\b([01]?[0-9]|2[0-3]):([0-5][0-9])", raw_time)
+                raw_time = f"{int(m_time.group(1)):02d}:{m_time.group(2)}" if m_time else ""
+
             tx_raw = {
                 "external_key": f"shortcut-{uuid4().hex[:16]}",
                 "kind": kind,
                 "date": str(raw.get("date") or today_str).strip(),
+                "occurred_time": raw_time or None,
                 "amount": raw.get("amount"),
                 "source_account_id": src_id,
                 "destination_account_id": dst_id,

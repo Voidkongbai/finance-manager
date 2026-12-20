@@ -79,6 +79,7 @@ function accountLabel(row: Transaction) {
               <strong>{{
                 row.category_id ? categoryName(row.category_id) : kindLabel(row)
               }}</strong>
+              <span v-if="row.occurred_time" class="entry-time">{{ row.occurred_time }}</span>
               <span v-if="row.status === 'void'" class="entry-status">已作废</span>
             </span>
             <span class="entry-account subtext">{{ accountLabel(row) }}</span>

@@ -23,6 +23,7 @@ const emit = defineEmits<{ saved: []; finish: [] }>()
 const kinds = (Object.entries(kindNames) as [Kind, string][]).filter(([kind]) => kind !== 'refund')
 const kind = ref<Kind>('expense'),
   date = ref(props.initialDate ?? dateKey()),
+  occurredTime = ref(''),
   amount = ref(''),
   source = ref(''),
   destination = ref(''),
@@ -74,6 +75,7 @@ async function submit(event: Event) {
     amount: amount.value.trim(),
     memo: memo.value,
   }
+  if (occurredTime.value) payload.occurred_time = occurredTime.value
   const sourceAccount = accountById(source.value)
   const destinationAccount = accountById(destination.value)
   if (needSource.value && sourceAccount) payload.source_account_id = sourceAccount.shared_account_id
@@ -90,6 +92,7 @@ async function submit(event: Event) {
       )
       pending.confirm()
       amount.value = ''
+      occurredTime.value = ''
       memo.value = ''
       await refresh()
       notice.value = result.created
@@ -137,6 +140,8 @@ async function submit(event: Event) {
             </option>
           </select></label
         ><label>发生日期<input v-model="date" name="date" type="date" required /></label
+        ><label
+          >发生时间（选填）<input v-model="occurredTime" name="occurred_time" type="time" /></label
         ><label :class="{ 'record-amount wide': quick }"
           >金额 {{ currentBook()?.currency
           }}<input

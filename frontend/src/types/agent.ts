@@ -44,6 +44,7 @@ export interface TransactionRecordedCard {
   kind: string
   kind_label: string
   date: string
+  occurred_time?: string | null
   amount: string
   category_name: string
   account_text: string

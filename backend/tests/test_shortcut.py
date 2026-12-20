@@ -389,3 +389,104 @@ def test_shortcut_recent_habits_and_cross_ledger_duplicate_detection(tmp_path, m
         assert "日常" in body["detail"]
         assert len(client.get(f"/api/ledgers/{lid2}/transactions").json()["items"]) == 0
 
+
+def test_minute_level_occurred_time_distinguishes_same_day_same_amount(tmp_path, monkeypatch):
+    """同日同金额同账户：不同分钟（如 09:15 与 18:20 洗衣服 1.19）正常分别入账；±1 分钟内准确拦截疑似重复。"""
+    monkeypatch.setenv("LLM_BASE_URL", "https://api.openai.com/v1")
+    monkeypatch.setenv("LLM_API_KEY", "sk-shortcut-minute-1234")
+    monkeypatch.setenv("LLM_MODEL", "gpt-4o-mini")
+    path, client = _setup(tmp_path, "shortcut_minute.sqlite3")
+
+    with client:
+        data = _seed(path, client, "minute_owner")
+        h = data["headers"]
+        lid = data["ledger"]["id"]
+        acc_id = data["account"]["id"]
+        cat_id = data["category"]["id"]
+
+        # 1. HTTP 接口写入带秒时间 09:15:42 -> 自动精确到分钟 09:15
+        seed_tx = client.post(
+            f"/api/ledgers/{lid}/transactions",
+            json={
+                "external_key": "laundry-am",
+                "kind": "expense",
+                "date": "2026-12-20",
+                "occurred_time": "09:15:42",
+                "amount": "1.19",
+                "source_account_id": acc_id,
+                "category_id": cat_id,
+                "memo": "洗衣",
+            },
+            headers=h,
+        )
+        assert seed_tx.status_code == 200, seed_tx.text
+        assert seed_tx.json()["item"]["occurred_time"] == "09:15"
+
+        token = client.post(
+            "/api/auth/shortcut-tokens",
+            json={"name": "iPhone", "default_ledger_id": lid},
+            headers=h,
+        ).json()["token"]
+        anon = TestClient(client.app, base_url="http://127.0.0.1:8000")
+        bh = {"Authorization": f"Bearer {token}"}
+
+        next_time = {"value": "18:20:09"}
+
+        async def fake_complete(**kwargs):
+            return {
+                "text": json.dumps(
+                    {
+                        "is_bill": True,
+                        "confidence": "high",
+                        "reason": "",
+                        "ledger_id": lid,
+                        "items": [
+                            {
+                                "kind": "expense",
+                                "date": "2026-12-20",
+                                "occurred_time": next_time["value"],
+                                "amount": "1.19",
+                                "source_account_id": acc_id,
+                                "destination_account_id": None,
+                                "category_id": cat_id,
+                                "memo": "洗衣",
+                            }
+                        ],
+                    },
+                    ensure_ascii=False,
+                ),
+                "usage": {"total_tokens": 450},
+            }
+
+        monkeypatch.setattr(agent_llm, "complete_text", fake_complete)
+
+        # 2. 同日 18:20 再洗一次 1.19 -> 时间相差远超 1 分钟，不误报重复，直接入账
+        r_pm = anon.post(
+            "/api/shortcut/bookkeep",
+            files={"image": ("laundry_pm.png", PNG_1X1, "image/png")},
+            headers=bh,
+        )
+        assert r_pm.status_code == 200, r_pm.text
+        b_pm = r_pm.json()
+        assert b_pm["status"] == "recorded"
+        assert b_pm["duplicate_warning"] is False
+        assert b_pm["transactions"][0]["occurred_time"] == "18:20"
+        assert "18:20" in b_pm["detail"]
+
+        # 3. 同一笔 18:20 的另一张截图（时间显示 18:21，±1 分钟内）-> 准确识别疑似重复，进入待确认卡片
+        next_time["value"] = "18:21"
+        r_dup = anon.post(
+            "/api/shortcut/bookkeep",
+            files={"image": ("laundry_pm_dup.png", PNG_1X1_ALT, "image/png")},
+            headers=bh,
+        )
+        assert r_dup.status_code == 200, r_dup.text
+        b_dup = r_dup.json()
+        assert b_dup["status"] == "need_confirm"
+        assert b_dup["duplicate_warning"] is True
+
+        # 4. 流水列表按 newest 排序时 18:20 排在 09:15 前面
+        listed = client.get(f"/api/ledgers/{lid}/transactions?sort=newest").json()["items"]
+        assert [it["occurred_time"] for it in listed] == ["18:20", "09:15"]
+
+
