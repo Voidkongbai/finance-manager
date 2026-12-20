@@ -2898,7 +2898,8 @@ meter[data-color='expense']::-moz-meter-bar {
   border: 1px solid var(--danger-line);
   color: var(--danger);
 }
-.agent-md + .agent-msg-error {
+.agent-md + .agent-msg-error,
+.agent-cards + .agent-msg-error {
   margin-top: 8px;
 }
 .agent-msg-error-text {

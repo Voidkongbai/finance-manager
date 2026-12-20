@@ -308,6 +308,102 @@ async def compact_session(
     }
 
 
+def _hydrate_cards_in_db(c, user_id: str, cards: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    if not cards:
+        return []
+    pending_rows = {
+        r["id"]: dict(r)
+        for r in c.execute(
+            "SELECT id,status,result_json,resolved_at FROM agent_pending_actions WHERE user_id=?",
+            (user_id,),
+        )
+    }
+    tx_ids = [
+        str(card["transaction_id"])
+        for card in cards
+        if card.get("type") == "transaction_recorded" and card.get("transaction_id")
+    ]
+    tx_status: dict[str, str] = {}
+    if tx_ids:
+        unique_ids = list(dict.fromkeys(tx_ids))
+        slots = ",".join("?" for _ in unique_ids)
+        rows = c.execute(
+            f"SELECT t.id, t.status FROM transactions t "
+            f"JOIN ledgers l ON l.id = t.ledger_id "
+            f"WHERE l.owner_user_id=? AND t.id IN ({slots})",
+            [user_id, *unique_ids],
+        ).fetchall()
+        tx_status = {r["id"]: r["status"] for r in rows}
+
+    out: list[dict[str, Any]] = []
+    for card in cards:
+        copy = dict(card)
+        if copy.get("type") == "pending_action" and copy.get("action_id") in pending_rows:
+            st = pending_rows[copy["action_id"]]
+            copy["status"] = st["status"]
+            copy["resolved_at"] = st["resolved_at"]
+        elif copy.get("type") == "transaction_recorded" and copy.get("transaction_id") in tx_status:
+            copy["status"] = tx_status[copy["transaction_id"]]
+        out.append(copy)
+    return out
+
+
+def _collect_trailing_tool_turn(c, user_id: str) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]], dict[str, Any]] | None:
+    """检查未压缩消息末尾是否停在未收尾的工具调用链（user -> assistant(tool_calls) -> tool...）。"""
+    rows = c.execute(
+        "SELECT id,role,content,tool_calls_json,tool_name,cards_json,created_at "
+        "FROM agent_messages WHERE user_id=? AND compacted=0 ORDER BY id DESC LIMIT 40",
+        (user_id,),
+    ).fetchall()
+    if not rows or rows[0]["role"] != "tool":
+        return None
+    tail: list[dict[str, Any]] = []
+    user_row: dict[str, Any] | None = None
+    for row in rows:
+        item = dict(row)
+        role = item["role"]
+        if role == "tool":
+            tail.append(item)
+            continue
+        if role == "assistant" and item.get("tool_calls_json"):
+            tail.append(item)
+            continue
+        if role == "user":
+            user_row = item
+            break
+        return None
+    if not user_row:
+        return None
+    tail.reverse()
+    tool_steps: list[dict[str, Any]] = []
+    cards: list[dict[str, Any]] = []
+    last_tool: dict[str, Any] | None = None
+    for item in tail:
+        if item["role"] != "tool":
+            continue
+        last_tool = item
+        t_ok = True
+        try:
+            parsed = json.loads(item["content"] or "{}")
+            if isinstance(parsed, dict) and parsed.get("error"):
+                t_ok = False
+        except Exception:
+            pass
+        tool_steps.append({
+            "name": item["tool_name"] or "tool",
+            "label": TOOL_LABELS.get(item["tool_name"] or "", item["tool_name"] or "工具调用"),
+            "ok": t_ok,
+        })
+        if item.get("cards_json"):
+            try:
+                cards.extend(json.loads(item["cards_json"]))
+            except Exception:
+                pass
+    if not last_tool:
+        return None
+    return user_row, tool_steps, _hydrate_cards_in_db(c, user_id, cards), last_tool
+
+
 def get_session_view(db_path: str, user_id: str, username: str, active_ledger_id: str | None = None) -> dict[str, Any]:
     with db.transaction(db_path) as c:
         session = _ensure_session_row(c, user_id)
@@ -316,7 +412,7 @@ def get_session_view(db_path: str, user_id: str, username: str, active_ledger_id
         system_prompt = _build_runtime_prompt(c, user_id, username, session["summary"])
         context_tokens = _estimate_context_tokens(system_prompt, session, active_llm)
 
-        # 读取所有可见消息（保留最近 120 条以防历史过长卡顿前端）
+        # 读取所有可见消息（保留最近 200 条以防历史过长卡顿前端）
         raw_rows = c.execute(
             "SELECT id,role,content,tool_calls_json,tool_name,cards_json,compacted,created_at "
             "FROM agent_messages WHERE user_id=? ORDER BY id DESC LIMIT 200",
@@ -324,85 +420,96 @@ def get_session_view(db_path: str, user_id: str, username: str, active_ledger_id
         ).fetchall()
         raw_rows = list(reversed(raw_rows))
 
-        pending_rows = {
-            r["id"]: dict(r)
-            for r in c.execute(
-                "SELECT id,status,result_json,resolved_at FROM agent_pending_actions WHERE user_id=?",
-                (user_id,),
-            )
-        }
+        # 将连续的中间 tool 调用归并到最终 assistant 回复上，前端展示干净有序
+        timeline: list[dict[str, Any]] = []
+        pending_tools: list[dict[str, Any]] = []
+        pending_cards: list[dict[str, Any]] = []
+        pending_partial_texts: list[str] = []
+        last_tool_meta: tuple[int, str] | None = None
 
-    # 将连续的中间 tool 调用归并到最终 assistant 回复上，前端展示干净有序
-    timeline: list[dict[str, Any]] = []
-    pending_tools: list[dict[str, Any]] = []
-    pending_cards: list[dict[str, Any]] = []
-
-    def _hydrate_cards(cards: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        out = []
-        for card in cards:
-            copy = dict(card)
-            if copy.get("type") == "pending_action" and copy.get("action_id") in pending_rows:
-                st = pending_rows[copy["action_id"]]
-                copy["status"] = st["status"]
-                copy["resolved_at"] = st["resolved_at"]
-            out.append(copy)
-        return out
-
-    for r in raw_rows:
-        role = r["role"]
-        if role == "tool":
-            t_ok = True
-            try:
-                parsed = json.loads(r["content"] or "{}")
-                if isinstance(parsed, dict) and parsed.get("error"):
-                    t_ok = False
-            except Exception:
-                pass
-            pending_tools.append({
-                "name": r["tool_name"] or "tool",
-                "label": TOOL_LABELS.get(r["tool_name"] or "", r["tool_name"] or "工具调用"),
-                "ok": t_ok,
-            })
-            if r["cards_json"]:
+        for r in raw_rows:
+            role = r["role"]
+            if role == "tool":
+                t_ok = True
                 try:
-                    pending_cards.extend(json.loads(r["cards_json"]))
+                    parsed = json.loads(r["content"] or "{}")
+                    if isinstance(parsed, dict) and parsed.get("error"):
+                        t_ok = False
                 except Exception:
                     pass
-            continue
-        if role == "assistant" and r["tool_calls_json"] and not (r["content"] or "").strip():
-            # 纯 tool_calls 中间步不单独渲染空聊天气泡
-            continue
-        if role == "assistant":
-            own_cards = []
-            if r["cards_json"]:
-                try:
-                    own_cards = json.loads(r["cards_json"])
-                except Exception:
-                    pass
-            merged_cards = _hydrate_cards(own_cards or pending_cards)
+                pending_tools.append({
+                    "name": r["tool_name"] or "tool",
+                    "label": TOOL_LABELS.get(r["tool_name"] or "", r["tool_name"] or "工具调用"),
+                    "ok": t_ok,
+                })
+                if r["cards_json"]:
+                    try:
+                        pending_cards.extend(json.loads(r["cards_json"]))
+                    except Exception:
+                        pass
+                last_tool_meta = (int(r["id"]), r["created_at"])
+                continue
+            if role == "assistant" and r["tool_calls_json"]:
+                if (r["content"] or "").strip():
+                    pending_partial_texts.append((r["content"] or "").strip())
+                continue
+            if role == "assistant":
+                own_cards = []
+                if r["cards_json"]:
+                    try:
+                        own_cards = json.loads(r["cards_json"])
+                    except Exception:
+                        pass
+                merged_cards = _hydrate_cards_in_db(c, user_id, own_cards or pending_cards)
+                timeline.append({
+                    "id": r["id"],
+                    "role": "assistant",
+                    "content": r["content"],
+                    "tool_steps": pending_tools,
+                    "cards": merged_cards,
+                    "compacted": bool(r["compacted"]),
+                    "created_at": r["created_at"],
+                })
+                pending_tools = []
+                pending_cards = []
+                pending_partial_texts = []
+                last_tool_meta = None
+                continue
+            if role in ("user", "system_notice"):
+                if pending_tools or pending_cards:
+                    timeline.append({
+                        "id": f"incomplete-{last_tool_meta[0] if last_tool_meta else r['id']}",
+                        "role": "assistant",
+                        "content": "\n\n".join(pending_partial_texts),
+                        "tool_steps": pending_tools,
+                        "cards": _hydrate_cards_in_db(c, user_id, pending_cards),
+                        "compacted": False,
+                        "created_at": last_tool_meta[1] if last_tool_meta else r["created_at"],
+                    })
+                pending_tools = []
+                pending_cards = []
+                pending_partial_texts = []
+                last_tool_meta = None
+                timeline.append({
+                    "id": r["id"],
+                    "role": role,
+                    "content": r["content"],
+                    "tool_steps": [],
+                    "cards": [],
+                    "compacted": bool(r["compacted"]),
+                    "created_at": r["created_at"],
+                })
+
+        if pending_tools or pending_cards:
             timeline.append({
-                "id": r["id"],
+                "id": f"incomplete-{last_tool_meta[0] if last_tool_meta else 0}",
                 "role": "assistant",
-                "content": r["content"],
+                "content": "\n\n".join(pending_partial_texts),
                 "tool_steps": pending_tools,
-                "cards": merged_cards,
-                "compacted": bool(r["compacted"]),
-                "created_at": r["created_at"],
-            })
-            pending_tools = []
-            pending_cards = []
-            continue
-        if role in ("user", "system_notice"):
-            pending_tools = []
-            pending_cards = []
-            timeline.append({
-                "id": r["id"],
-                "role": role,
-                "content": r["content"],
-                "tool_steps": [],
-                "cards": [],
-                "compacted": bool(r["compacted"]),
-                "created_at": r["created_at"],
+                "cards": _hydrate_cards_in_db(c, user_id, pending_cards),
+                "compacted": False,
+                "created_at": last_tool_meta[1] if last_tool_meta else db.now(),
+                "error": "已执行财务工具并保留结果卡片，但生成最终回复时中断，可点击重新发送继续完成回复。",
             })
 
     return {
@@ -455,14 +562,19 @@ async def run_chat_stream(
         if len(cleaned) > 30_000:
             raise DomainError("单条消息不能超过 30,000 字符")
 
-        # 写入或复用待重试用户消息，并固化本轮运行时上下文（时间戳/当前账本/写模式），最大化 KV 缓存命中
+        # 写入或复用待重试用户消息（支持末尾为 user 或 tool 时无缝续跑），最大化 KV 缓存命中
         def _save_or_reuse_user_msg():
             with db.transaction(db_path) as c:
                 _ensure_session_row(c, user_id)
                 active_ledger = _lookup_active_ledger(c, user_id, active_ledger_id)
                 runtime_ctx = agent_prompts.format_runtime_context(active_ledger, cfg["write_mode"])
                 ts = db.now()
+                trailing_tool_turn = _collect_trailing_tool_turn(c, user_id)
                 if retry_last:
+                    if trailing_tool_turn is not None:
+                        user_row, resumed_steps, resumed_cards, _ = trailing_tool_turn
+                        c.execute("UPDATE agent_sessions SET updated_at=? WHERE user_id=?", (ts, user_id))
+                        return user_row["id"], user_row["created_at"], resumed_steps, resumed_cards
                     last_row = c.execute(
                         "SELECT id,role,content,created_at FROM agent_messages "
                         "WHERE user_id=? AND compacted=0 ORDER BY id DESC LIMIT 1",
@@ -481,7 +593,30 @@ async def run_chat_stream(
                             ),
                         )
                         c.execute("UPDATE agent_sessions SET updated_at=? WHERE user_id=?", (ts, user_id))
-                        return last_row["id"], last_row["created_at"]
+                        return last_row["id"], last_row["created_at"], [], []
+                elif trailing_tool_turn is not None:
+                    # 用户放弃重试并发送新消息时，先为上一轮残留的工具结果归档一条带卡片的助手消息，既保留卡片又保持上下文角色合法
+                    _, _, prev_cards, _ = trailing_tool_turn
+                    archive_text = "已完成上述财务操作。" if prev_cards else "已完成上一步工具调用。"
+                    cur_arch = c.execute(
+                        "INSERT INTO agent_messages(user_id,role,content,cards_json,token_estimate,compacted,created_at) "
+                        "VALUES(?,?,?,?,?,0,?)",
+                        (
+                            user_id,
+                            "assistant",
+                            archive_text,
+                            json.dumps(prev_cards, ensure_ascii=False) if prev_cards else None,
+                            estimate_tokens(archive_text),
+                            ts,
+                        ),
+                    )
+                    arch_id = cur_arch.lastrowid
+                    for card in prev_cards:
+                        if card.get("type") == "pending_action" and card.get("action_id"):
+                            c.execute(
+                                "UPDATE agent_pending_actions SET message_id=? WHERE id=? AND user_id=?",
+                                (arch_id, card["action_id"], user_id),
+                            )
                 if not cleaned:
                     raise DomainError("没有可重新发送的用户消息")
                 user_tokens = estimate_tokens(cleaned) + estimate_tokens(runtime_ctx)
@@ -498,14 +633,12 @@ async def run_chat_stream(
                     ),
                 )
                 c.execute("UPDATE agent_sessions SET updated_at=? WHERE user_id=?", (ts, user_id))
-                return cur.lastrowid, ts
+                return cur.lastrowid, ts, [], []
 
-        user_msg_id, user_ts = await run_in_threadpool(_save_or_reuse_user_msg)
+        user_msg_id, user_ts, turn_tool_steps, turn_cards = await run_in_threadpool(_save_or_reuse_user_msg)
         yield {"type": "user_saved", "id": user_msg_id, "created_at": user_ts}
 
-        turn_cards: list[dict[str, Any]] = []
-        turn_tool_steps: list[dict[str, Any]] = []
-        any_mutated = False
+        any_mutated = any(c.get("type") == "transaction_recorded" for c in turn_cards)
         final_text = ""
         last_context_tokens = 0
 
@@ -644,12 +777,13 @@ async def run_chat_stream(
                 continue
 
             # 无工具调用，校验是否为异常空响应，再保存最终助手回复
-            if not step_text.strip() and not turn_tool_steps and not turn_cards:
+            if not step_text.strip():
                 logger.warning(
-                    "上游模型返回空响应 model=%s finish_reason=%s saw_reasoning=%s usage=%s",
+                    "上游模型返回空响应 model=%s finish_reason=%s saw_reasoning=%s has_cards=%s usage=%s",
                     cfg["model"],
                     step_finish_reason,
                     step_saw_reasoning,
+                    bool(turn_cards),
                     step_usage,
                 )
                 if step_saw_reasoning and step_finish_reason in ("length", "max_tokens"):
@@ -661,10 +795,11 @@ async def run_chat_stream(
                     "上游模型未返回任何内容（可能触发限流、超时或空响应），请点击重新发送或切换模型",
                     502,
                 )
-            final_text = step_text.strip() or "已完成处理。"
+            final_text = step_text.strip()
             def _save_final():
                 with db.transaction(db_path) as c:
                     ts = db.now()
+                    hydrated_cards = _hydrate_cards_in_db(c, user_id, turn_cards)
                     cur = c.execute(
                         "INSERT INTO agent_messages(user_id,role,content,cards_json,token_estimate,compacted,created_at) "
                         "VALUES(?,?,?,?,?,0,?)",
@@ -672,22 +807,22 @@ async def run_chat_stream(
                             user_id,
                             "assistant",
                             final_text,
-                            json.dumps(turn_cards, ensure_ascii=False) if turn_cards else None,
+                            json.dumps(hydrated_cards, ensure_ascii=False) if hydrated_cards else None,
                             estimate_tokens(final_text),
                             ts,
                         ),
                     )
                     msg_id = cur.lastrowid
-                    for card in turn_cards:
+                    for card in hydrated_cards:
                         if card.get("type") == "pending_action" and card.get("action_id"):
                             c.execute(
                                 "UPDATE agent_pending_actions SET message_id=? WHERE id=? AND user_id=?",
                                 (msg_id, card["action_id"], user_id),
                             )
                     c.execute("UPDATE agent_sessions SET updated_at=? WHERE user_id=?", (ts, user_id))
-                    return msg_id, ts
+                    return msg_id, ts, hydrated_cards
 
-            asst_id, asst_ts = await run_in_threadpool(_save_final)
+            asst_id, asst_ts, saved_cards = await run_in_threadpool(_save_final)
             yield {
                 "type": "done",
                 "message": {
@@ -695,7 +830,7 @@ async def run_chat_stream(
                     "role": "assistant",
                     "content": final_text,
                     "tool_steps": turn_tool_steps,
-                    "cards": turn_cards,
+                    "cards": saved_cards,
                     "created_at": asst_ts,
                 },
                 "context_tokens": last_context_tokens,

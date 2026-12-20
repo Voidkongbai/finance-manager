@@ -674,3 +674,110 @@ def test_openai_sse_inline_error_raises_domain_error(monkeypatch):
     assert "4011" in exc_info.value.message
     assert "rate limit exceeded" in exc_info.value.message
     assert "sk-secret-key" not in exc_info.value.message
+
+
+def test_agent_tool_card_preserved_on_step2_error_and_retry_resumes_from_tool(tmp_path, monkeypatch):
+    """记账工具成功出卡后第 2 步模型报错：流水与卡片必须保留，刷新可见，retry_last=True 从 tool 续跑且卡片不消失。"""
+    from finance_manager.models import DomainError
+
+    monkeypatch.setenv("LLM_BASE_URL", "https://api.deepseek.com/v1")
+    monkeypatch.setenv("LLM_API_KEY", "sk-test-tool-resume-1234")
+    monkeypatch.setenv("LLM_MODEL", "deepseek-chat")
+    monkeypatch.setenv("LLM_API_FORMAT", "openai")
+    path, client = _make_client(tmp_path, name="agent_tool_resume.db")
+
+    with client:
+        seeded = _seed_user_ledger(path, client)
+        h = seeded["headers"]
+        lid = seeded["ledger"]["id"]
+        acc_id = seeded["account"]["id"]
+        exp_cat_id = seeded["exp_cat"]["id"]
+
+        step_counter = {"n": 0}
+        seen_tail_roles: list[str] = []
+
+        async def fake_stream(**kwargs):
+            step_counter["n"] += 1
+            seen_tail_roles.append(kwargs["messages"][-1]["role"])
+            if step_counter["n"] == 1:
+                # 第 1 步：调用 record_transactions 成功落库并生成卡片
+                yield {
+                    "type": "done",
+                    "text": "",
+                    "tool_calls": [
+                        {
+                            "id": "call_rec_1",
+                            "name": "record_transactions",
+                            "arguments": {
+                                "ledger_id": lid,
+                                "items": [
+                                    {
+                                        "kind": "expense",
+                                        "date": "2026-12-20",
+                                        "amount": "15.50",
+                                        "source_account_id": acc_id,
+                                        "category_id": exp_cat_id,
+                                        "memo": "午饭",
+                                    }
+                                ],
+                            },
+                        }
+                    ],
+                    "usage": {"prompt_tokens": 200, "completion_tokens": 40, "total_tokens": 240},
+                    "finish_reason": "tool_calls",
+                    "saw_reasoning": False,
+                }
+            elif step_counter["n"] == 2:
+                # 第 2 步：模型总结时触发限流错误
+                raise DomainError("模型服务限流（HTTP 429）", 502)
+            else:
+                # 第 3 步（用户点重新发送续跑）：直接接着 tool 结果完成总结，不重复记账
+                yield {"type": "text_delta", "text": "已为你记好 15.50 元午饭支出。"}
+                yield {
+                    "type": "done",
+                    "text": "已为你记好 15.50 元午饭支出。",
+                    "tool_calls": [],
+                    "usage": {"prompt_tokens": 260, "completion_tokens": 20, "total_tokens": 280},
+                    "finish_reason": "stop",
+                    "saw_reasoning": False,
+                }
+
+        monkeypatch.setattr(agent_llm, "stream_completion", fake_stream)
+
+        # 首次发送：第 1 步出卡，第 2 步报错
+        resp1 = client.post("/api/agent/chat", json={"message": "零钱通午饭15.5", "active_ledger_id": lid}, headers=h)
+        assert resp1.status_code == 200
+        events1 = [json.loads(line[5:].strip()) for line in resp1.text.splitlines() if line.startswith("data:")]
+        assert any(e["type"] == "tool_end" and e["cards"][0]["amount"] == "15.50" for e in events1)
+        assert any(e["type"] == "error" and "429" in e["message"] for e in events1)
+
+        # 刷新会话视图：未收尾的 tool 卡片必须完整保留并带 error 提示，且账本已有 1 笔流水
+        sess_mid = client.get("/api/agent/session").json()
+        assert [m["role"] for m in sess_mid["messages"]] == ["user", "assistant"]
+        assert sess_mid["messages"][1]["cards"][0]["type"] == "transaction_recorded"
+        assert sess_mid["messages"][1]["cards"][0]["amount"] == "15.50"
+        assert sess_mid["messages"][1].get("error")
+        txs_mid = client.get(f"/api/ledgers/{lid}/transactions").json()["items"]
+        assert len(txs_mid) == 1
+
+        # 点重新发送（retry_last=True）：直接从末尾 tool 续跑，不重复插用户消息，且保留原卡片
+        resp2 = client.post(
+            "/api/agent/chat",
+            json={"message": "零钱通午饭15.5", "active_ledger_id": lid, "retry_last": True},
+            headers=h,
+        )
+        assert resp2.status_code == 200
+        events2 = [json.loads(line[5:].strip()) for line in resp2.text.splitlines() if line.startswith("data:")]
+        done2 = next(e for e in events2 if e["type"] == "done")
+        assert "15.50" in done2["message"]["content"]
+        assert len(done2["message"]["cards"]) == 1
+        assert done2["message"]["cards"][0]["amount"] == "15.50"
+        assert seen_tail_roles == ["user", "tool", "tool"]
+
+        # 续跑完成后的最终会话与账本：只有 1 条 user、1 条 assistant（含卡片）、1 笔流水
+        sess_final = client.get("/api/agent/session").json()
+        assert [m["role"] for m in sess_final["messages"]] == ["user", "assistant"]
+        assert sess_final["messages"][1]["cards"][0]["amount"] == "15.50"
+        assert not sess_final["messages"][1].get("error")
+        txs_final = client.get(f"/api/ledgers/{lid}/transactions").json()["items"]
+        assert len(txs_final) == 1

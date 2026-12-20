@@ -252,27 +252,6 @@ function displayPendingTitle(card: PendingActionCard): string {
             <template v-else>
               <MarkdownBlocks v-if="msg.content" :content="msg.content" />
               <p v-else-if="msg.streaming" class="hint">{{ agent.statusText || '思考中…' }}</p>
-              <div v-if="msg.error" class="agent-msg-error" role="alert">
-                <p class="agent-msg-error-text">{{ msg.error }}</p>
-                <div class="agent-msg-error-actions">
-                  <button
-                    type="button"
-                    class="agent-card-btn"
-                    :disabled="agent.streaming"
-                    @click="retryLastMessage"
-                  >
-                    重新发送
-                  </button>
-                  <button
-                    type="button"
-                    class="secondary agent-card-btn"
-                    :disabled="agent.streaming"
-                    @click="openAgentSettings('provider')"
-                  >
-                    切换模型
-                  </button>
-                </div>
-              </div>
             </template>
 
             <!-- 结构化流水结果卡 & 待确认提案卡 -->
@@ -379,6 +358,28 @@ function displayPendingTitle(card: PendingActionCard): string {
                   </div>
                 </div>
               </template>
+            </div>
+
+            <div v-if="msg.role === 'assistant' && msg.error" class="agent-msg-error" role="alert">
+              <p class="agent-msg-error-text">{{ msg.error }}</p>
+              <div class="agent-msg-error-actions">
+                <button
+                  type="button"
+                  class="agent-card-btn"
+                  :disabled="agent.streaming"
+                  @click="retryLastMessage"
+                >
+                  重新发送
+                </button>
+                <button
+                  type="button"
+                  class="secondary agent-card-btn"
+                  :disabled="agent.streaming"
+                  @click="openAgentSettings('provider')"
+                >
+                  切换模型
+                </button>
+              </div>
             </div>
           </div>
         </article>

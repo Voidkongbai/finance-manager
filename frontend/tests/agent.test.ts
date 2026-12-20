@@ -319,4 +319,132 @@ describe('Agent Markdown 与交互卡片', () => {
     expect(wrapper.text()).toContain('39.75')
     vi.unstubAllGlobals()
   })
+
+  it('记账出卡后出错时保留卡片，点击重新发送后原地续跑且卡片不消失', async () => {
+    resetAgentState()
+    const chatBodies: Record<string, unknown>[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input)
+        if (url.includes('/api/agent/config')) {
+          return new Response(
+            JSON.stringify({
+              configured: true,
+              env_ready: true,
+              config_error: '',
+              base_url: 'https://api.deepseek.com/v1',
+              api_format: 'openai',
+              model: 'deepseek-chat',
+              default_model: 'deepseek-chat',
+              has_key: true,
+              key_hint: 'sk-••••9876',
+              use_proxy: false,
+              write_mode: 'smart',
+              context_limit: 200000,
+              allow_local_llm: false,
+              proxy_default: 'http://127.0.0.1:7897',
+              updated_at: null,
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          )
+        }
+        if (url.includes('/api/agent/session')) {
+          return new Response(
+            JSON.stringify({
+              summary: '',
+              compaction_count: 0,
+              context_tokens: 500,
+              context_limit: 200000,
+              updated_at: null,
+              messages: [
+                {
+                  id: 201,
+                  role: 'user',
+                  content: '零钱通午饭15.5',
+                  tool_steps: [],
+                  cards: [],
+                  created_at: '2026-12-20T05:00:00Z',
+                },
+                {
+                  id: 'incomplete-203',
+                  role: 'assistant',
+                  content: '',
+                  tool_steps: [{ name: 'record_transactions', label: '记录财务流水', ok: true }],
+                  cards: [
+                    {
+                      type: 'transaction_recorded',
+                      ledger_id: 'l1',
+                      ledger_name: '日常',
+                      currency: 'CNY',
+                      transaction_id: 'tx-155',
+                      kind: 'expense',
+                      kind_label: '支出',
+                      date: '2026-12-20',
+                      amount: '15.50',
+                      category_name: '餐饮日常',
+                      account_text: '零钱通',
+                      memo: '午饭',
+                      status: 'active',
+                    },
+                  ],
+                  created_at: '2026-12-20T05:00:01Z',
+                  error:
+                    '已执行财务工具并保留结果卡片，但生成最终回复时中断，可点击重新发送继续完成回复。',
+                },
+              ],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          )
+        }
+        if (url.includes('/api/agent/chat')) {
+          chatBodies.push(JSON.parse(String(init?.body || '{}')))
+          const sse = [
+            'data: {"type":"user_saved","id":201,"created_at":"2026-12-20T05:00:00Z"}\n\n',
+            'data: {"type":"text_delta","text":"已为你记好 15.50 元午饭支出。"}\n\n',
+            'data: {"type":"done","message":{"id":204,"role":"assistant","content":"已为你记好 15.50 元午饭支出。","tool_steps":[{"name":"record_transactions","label":"记录财务流水","ok":true}],"cards":[{"type":"transaction_recorded","ledger_id":"l1","ledger_name":"日常","currency":"CNY","transaction_id":"tx-155","kind":"expense","kind_label":"支出","date":"2026-12-20","amount":"15.50","category_name":"餐饮日常","account_text":"零钱通","memo":"午饭","status":"active"}],"created_at":"2026-12-20T05:00:10Z"},"context_tokens":620,"context_limit":200000,"mutated":true}\n\n',
+          ].join('')
+          return new Response(sse, {
+            status: 200,
+            headers: { 'Content-Type': 'text/event-stream' },
+          })
+        }
+        return new Response('[]', { status: 200, headers: { 'Content-Type': 'application/json' } })
+      }),
+    )
+
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/', component: { template: '<div />' } },
+        { path: '/transactions', component: { template: '<div />' } },
+        { path: '/agent', component: { template: '<div />' } },
+      ],
+    })
+    await router.push('/agent')
+    await router.isReady()
+
+    const wrapper = mount(AgentChat, { global: { plugins: [router] } })
+    await vi.waitFor(() => expect(agent.loaded).toBe(true))
+
+    // 刷新后卡片与错误重试按钮同时存在
+    expect(wrapper.findAll('.agent-card-tx')).toHaveLength(1)
+    expect(wrapper.find('.agent-card-tx').text()).toContain('15.50')
+    const retryBtn = wrapper
+      .findAll('.agent-msg-error button')
+      .find((b) => b.text().includes('重新发送'))
+    expect(retryBtn).toBeDefined()
+
+    await retryBtn!.trigger('click')
+    await vi.waitFor(() => expect(agent.streaming).toBe(false))
+
+    // 续跑后不重复用户消息、卡片完整保留且唯一、红框消失、回复落位
+    expect(chatBodies).toHaveLength(1)
+    expect(chatBodies[0].retry_last).toBe(true)
+    expect(agent.messages.filter((m) => m.role === 'user')).toHaveLength(1)
+    expect(wrapper.findAll('.agent-card-tx')).toHaveLength(1)
+    expect(wrapper.find('.agent-msg-error').exists()).toBe(false)
+    expect(wrapper.text()).toContain('已为你记好 15.50 元午饭支出。')
+    vi.unstubAllGlobals()
+  })
 })
