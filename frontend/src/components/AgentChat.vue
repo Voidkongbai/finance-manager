@@ -15,7 +15,8 @@ import {
   undoRecordedTransaction,
 } from '../composables/agent'
 import { currentBook } from '../composables/ledger'
-import type { PendingActionCard } from '../types/agent'
+import type { AgentImage, PendingActionCard } from '../types/agent'
+import { MAX_AGENT_IMAGES, imageDataUrl, prepareAgentImage } from '../utils/agent-images'
 import AlertMessage from './AlertMessage.vue'
 import MarkdownBlocks from './MarkdownBlocks.vue'
 
@@ -24,17 +25,32 @@ const emit = defineEmits<{ close: [] }>()
 
 const router = useRouter()
 const draft = ref('')
+const pendingImages = ref<AgentImage[]>([])
+const imageError = ref('')
+const imageBusy = ref(false)
+const dragOver = ref(false)
+let dragDepth = 0
+const previewSrc = ref('')
+const previewAlt = ref('')
 const listRef = ref<HTMLDivElement>()
 const inputRef = ref<HTMLTextAreaElement>()
+const fileInputRef = ref<HTMLInputElement>()
+const previewDialogRef = ref<HTMLDialogElement>()
 
 const starterPrompts = [
   { label: '极简速记', text: '零钱通水果3元' },
+  { label: '识图记账', text: '帮我识别这张账单截图并记账' },
   { label: '本月消费诊断', text: '帮我分析本月收支结构、Top 分类占比和较上月环比变化' },
   { label: '账户对账补差', text: '我想核对一下当前所有资金账户的账面余额，帮我列出来准备对账补差' },
-  { label: '周期与资产盘点', text: '看看本月待扣的周期账单和我的实物资产日均成本' },
 ]
 
 const configured = computed(() => Boolean(agent.config?.configured))
+const canSend = computed(
+  () =>
+    !agent.streaming &&
+    !imageBusy.value &&
+    Boolean(draft.value.trim() || pendingImages.value.length),
+)
 const contextRatio = computed(() =>
   Math.min(100, Math.round((agent.contextTokens / Math.max(1, agent.contextLimit)) * 100)),
 )
@@ -65,15 +81,133 @@ watch(
   () => scrollBottom(),
 )
 
+async function addImageFiles(files: FileList | File[]) {
+  const list = Array.from(files)
+  if (!list.length) return
+  imageError.value = ''
+  const remaining = MAX_AGENT_IMAGES - pendingImages.value.length
+  if (remaining <= 0) {
+    imageError.value = `单条消息最多上传 ${MAX_AGENT_IMAGES} 张图片`
+    return
+  }
+  const toProcess = list.slice(0, remaining)
+  if (list.length > remaining) {
+    imageError.value = `单条消息最多上传 ${MAX_AGENT_IMAGES} 张图片，已选取前 ${remaining} 张`
+  }
+  imageBusy.value = true
+  try {
+    for (const file of toProcess) {
+      const prepared = await prepareAgentImage(file)
+      pendingImages.value.push(prepared)
+    }
+  } catch (err) {
+    imageError.value = err instanceof Error ? err.message : '图片处理失败，请重试'
+  } finally {
+    imageBusy.value = false
+  }
+}
+
+function triggerFilePicker() {
+  if (agent.streaming || imageBusy.value || pendingImages.value.length >= MAX_AGENT_IMAGES) return
+  fileInputRef.value?.click()
+}
+
+async function onFileChange(event: Event) {
+  const input = event.target as HTMLInputElement
+  if (input.files?.length) {
+    await addImageFiles(input.files)
+  }
+  input.value = ''
+}
+
+function removePendingImage(index: number) {
+  pendingImages.value.splice(index, 1)
+  imageError.value = ''
+}
+
+async function onPaste(event: ClipboardEvent) {
+  const items = event.clipboardData?.items
+  if (!items?.length) return
+  const imageFiles: File[] = []
+  for (const item of Array.from(items)) {
+    if (item.kind === 'file' && item.type.startsWith('image/')) {
+      const file = item.getAsFile()
+      if (file) imageFiles.push(file)
+    }
+  }
+  if (!imageFiles.length) return
+  event.preventDefault()
+  await addImageFiles(imageFiles)
+}
+
+function hasFileTransfer(event: DragEvent): boolean {
+  return Boolean(
+    event.dataTransfer?.types && Array.from(event.dataTransfer.types).includes('Files'),
+  )
+}
+
+function onDragEnter(event: DragEvent) {
+  if (!hasFileTransfer(event)) return
+  dragDepth++
+  dragOver.value = true
+}
+
+function onDragOver(event: DragEvent) {
+  if (!hasFileTransfer(event)) return
+  event.preventDefault()
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy'
+}
+
+function onDragLeave(event: DragEvent) {
+  if (!hasFileTransfer(event)) return
+  dragDepth = Math.max(0, dragDepth - 1)
+  if (dragDepth === 0) dragOver.value = false
+}
+
+async function onDrop(event: DragEvent) {
+  dragDepth = 0
+  dragOver.value = false
+  const files = event.dataTransfer?.files
+  if (!files?.length) return
+  const imgs = Array.from(files).filter(
+    (f) => f.type.startsWith('image/') || /\.(jpe?g|png|webp|gif)$/i.test(f.name),
+  )
+  if (!imgs.length) return
+  event.preventDefault()
+  await addImageFiles(imgs)
+}
+
+function openImagePreview(img: AgentImage) {
+  previewSrc.value = imageDataUrl(img)
+  previewAlt.value = img.name || '已上传图片'
+  void nextTick(() => {
+    const dlg = previewDialogRef.value
+    if (dlg && !dlg.open) dlg.showModal()
+  })
+}
+
+function closeImagePreview() {
+  previewDialogRef.value?.close()
+  previewSrc.value = ''
+  previewAlt.value = ''
+}
+
+function onPreviewBackdropClick(event: MouseEvent) {
+  if (event.target === previewDialogRef.value) closeImagePreview()
+}
+
 async function submit() {
-  if (!draft.value.trim() || agent.streaming) return
+  if (!canSend.value) return
   if (!configured.value) {
     openAgentSettings('provider')
     return
   }
   const text = draft.value
+  const imgs = [...pendingImages.value]
   draft.value = ''
-  await sendMessage(text)
+  pendingImages.value = []
+  imageError.value = ''
+  await sendMessage(text, imgs)
 }
 
 function usePrompt(text: string) {
@@ -109,7 +243,14 @@ function displayPendingTitle(card: PendingActionCard): string {
 </script>
 
 <template>
-  <section class="agent-shell" :class="{ 'agent-shell-compact': props.compact }">
+  <section
+    class="agent-shell"
+    :class="{ 'agent-shell-compact': props.compact, 'drag-over': dragOver }"
+    @dragenter="onDragEnter"
+    @dragover="onDragOver"
+    @dragleave="onDragLeave"
+    @drop="onDrop"
+  >
     <header class="agent-toolbar">
       <div class="agent-toolbar-left">
         <button
@@ -192,7 +333,7 @@ function displayPendingTitle(card: PendingActionCard): string {
         <div class="agent-empty-mark" aria-hidden="true">✦</div>
         <h2>账与本 · AI 财务助手</h2>
         <p class="hint">
-          支持极简口语记账（自动容错匹配账户）、精确整数分收支分析、一键对账补差与周期账单管理。单会话超
+          支持极简口语记账、上传支付/账单截图识图记账、精确整数分收支分析与一键对账补差。单会话超
           {{ formatTokenCount(agent.contextLimit) }} 自动摘要压缩。
         </p>
         <div class="agent-starters">
@@ -248,7 +389,25 @@ function displayPendingTitle(card: PendingActionCard): string {
               </ul>
             </details>
 
-            <p v-if="msg.role === 'user'" class="agent-user-text">{{ msg.content }}</p>
+            <template v-if="msg.role === 'user'">
+              <div
+                v-if="msg.images?.length"
+                class="agent-msg-images"
+                :class="{ single: msg.images.length === 1 }"
+              >
+                <button
+                  v-for="(img, imgIdx) in msg.images"
+                  :key="imgIdx"
+                  type="button"
+                  class="agent-msg-image-btn"
+                  :aria-label="`查看图片 ${img.name || imgIdx + 1}`"
+                  @click="openImagePreview(img)"
+                >
+                  <img :src="imageDataUrl(img)" :alt="img.name || '账单图片'" />
+                </button>
+              </div>
+              <p v-if="msg.content" class="agent-user-text">{{ msg.content }}</p>
+            </template>
             <template v-else>
               <MarkdownBlocks v-if="msg.content" :content="msg.content" />
               <p v-else-if="msg.streaming" class="hint">{{ agent.statusText || '思考中…' }}</p>
@@ -418,7 +577,64 @@ function displayPendingTitle(card: PendingActionCard): string {
         <span v-else class="hint">未选账本（可跨账本查询或让助手新建账本）</span>
         <span v-if="agent.statusText" class="agent-live-status">{{ agent.statusText }}</span>
       </div>
+      <p v-if="imageError" class="agent-upload-error" role="alert">{{ imageError }}</p>
+      <div v-if="pendingImages.length" class="agent-upload-strip" aria-label="待发送图片预览">
+        <div v-for="(img, idx) in pendingImages" :key="idx" class="agent-upload-thumb">
+          <button
+            type="button"
+            class="agent-upload-thumb-btn"
+            :aria-label="`预览待发送图片 ${img.name || idx + 1}`"
+            @click="openImagePreview(img)"
+          >
+            <img :src="imageDataUrl(img)" :alt="img.name || '待上传图片'" />
+          </button>
+          <button
+            type="button"
+            class="agent-upload-remove"
+            :aria-label="`移除图片 ${idx + 1}`"
+            @click="removePendingImage(idx)"
+          >
+            ✕
+          </button>
+        </div>
+        <span class="agent-upload-hint"
+          >已选 {{ pendingImages.length }}/{{ MAX_AGENT_IMAGES }} 张</span
+        >
+      </div>
       <div class="agent-composer-row">
+        <input
+          ref="fileInputRef"
+          type="file"
+          accept="image/jpeg,image/png,image/webp,image/gif"
+          multiple
+          class="sr-only"
+          aria-label="选择要上传的图片"
+          @change="onFileChange"
+        />
+        <button
+          type="button"
+          class="secondary agent-upload-btn"
+          :disabled="agent.streaming || imageBusy || pendingImages.length >= MAX_AGENT_IMAGES"
+          :title="`上传账单/支付截图（支持粘贴或拖拽，最多 ${MAX_AGENT_IMAGES} 张）`"
+          aria-label="上传图片"
+          @click="triggerFilePicker"
+        >
+          <svg
+            viewBox="0 0 24 24"
+            width="19"
+            height="19"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.85"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <rect x="3" y="4" width="18" height="16" rx="2.5" />
+            <circle cx="9" cy="10" r="1.6" />
+            <path d="m21 16-4.8-4.8a1.5 1.5 0 0 0-2.1 0L6 19.3" />
+          </svg>
+        </button>
         <div class="agent-input-wrap" :data-replicated-value="draft">
           <textarea
             ref="inputRef"
@@ -428,6 +644,7 @@ function displayPendingTitle(card: PendingActionCard): string {
             aria-label="输入消息"
             :disabled="agent.streaming"
             @keydown="onKeydown"
+            @paste="onPaste"
           />
         </div>
         <button
@@ -438,8 +655,28 @@ function displayPendingTitle(card: PendingActionCard): string {
         >
           停止
         </button>
-        <button v-else type="submit" class="agent-send-btn" :disabled="!draft.trim()">发送</button>
+        <button v-else type="submit" class="agent-send-btn" :disabled="!canSend">发送</button>
       </div>
     </form>
+
+    <dialog
+      ref="previewDialogRef"
+      class="agent-lightbox"
+      aria-label="图片预览"
+      @click="onPreviewBackdropClick"
+      @close="previewSrc = ''"
+    >
+      <div class="agent-lightbox-body">
+        <button
+          type="button"
+          class="agent-lightbox-close"
+          aria-label="关闭图片预览"
+          @click="closeImagePreview"
+        >
+          ✕
+        </button>
+        <img v-if="previewSrc" :src="previewSrc" :alt="previewAlt" />
+      </div>
+    </dialog>
   </section>
 </template>

@@ -10,7 +10,13 @@ class BodyLimitMiddleware:
         if scope["type"] != "http" or scope["method"] not in {"POST", "PUT", "PATCH"}:
             return await self.app(scope, receive, send)
         upload = scope["path"].endswith(("/excel/import", "/assets/backup/import"))
-        limit = 5 * 1024 * 1024 + 64 * 1024 if upload else 256 * 1024
+        agent_chat = scope["path"].endswith("/api/agent/chat")
+        if agent_chat:
+            limit = 12 * 1024 * 1024
+        elif upload:
+            limit = 5 * 1024 * 1024 + 64 * 1024
+        else:
+            limit = 256 * 1024
         chunks, size = [], 0
         while True:
             message = await receive()

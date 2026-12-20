@@ -447,4 +447,102 @@ describe('Agent Markdown 与交互卡片', () => {
     expect(wrapper.text()).toContain('已为你记好 15.50 元午饭支出。')
     vi.unstubAllGlobals()
   })
+
+  it('支持在聊天窗口上传图片并在仅传图无文字时直接发送与展示', async () => {
+    resetAgentState()
+    const chatBodies: Record<string, unknown>[] = []
+    const pngBase64 =
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII='
+    const pngBytes = Uint8Array.from(atob(pngBase64), (ch) => ch.charCodeAt(0))
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input)
+        if (url.includes('/api/agent/config')) {
+          return new Response(
+            JSON.stringify({
+              configured: true,
+              env_ready: true,
+              config_error: '',
+              base_url: 'https://api.openai.com/v1',
+              api_format: 'openai',
+              model: 'gpt-4o-mini',
+              default_model: 'gpt-4o-mini',
+              has_key: true,
+              key_hint: 'sk-••••9876',
+              use_proxy: false,
+              write_mode: 'smart',
+              context_limit: 200000,
+              allow_local_llm: false,
+              proxy_default: 'http://127.0.0.1:7897',
+              updated_at: null,
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          )
+        }
+        if (url.includes('/api/agent/session')) {
+          return new Response(
+            JSON.stringify({
+              summary: '',
+              compaction_count: 0,
+              context_tokens: 0,
+              context_limit: 200000,
+              updated_at: null,
+              messages: [],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          )
+        }
+        if (url.includes('/api/agent/chat')) {
+          chatBodies.push(JSON.parse(String(init?.body || '{}')))
+          const sse = [
+            'data: {"type":"user_saved","id":301,"created_at":"2026-12-20T06:00:00Z"}\n\n',
+            'data: {"type":"text_delta","text":"已识别微信零钱通餐饮支出 18.00 元。"}\n\n',
+            'data: {"type":"done","message":{"id":302,"role":"assistant","content":"已识别微信零钱通餐饮支出 18.00 元。","tool_steps":[],"cards":[],"created_at":"2026-12-20T06:00:05Z"},"context_tokens":1500,"context_limit":200000,"mutated":false}\n\n',
+          ].join('')
+          return new Response(sse, {
+            status: 200,
+            headers: { 'Content-Type': 'text/event-stream' },
+          })
+        }
+        return new Response('[]', { status: 200, headers: { 'Content-Type': 'application/json' } })
+      }),
+    )
+
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/', component: { template: '<div />' } },
+        { path: '/transactions', component: { template: '<div />' } },
+        { path: '/agent', component: { template: '<div />' } },
+      ],
+    })
+    await router.push('/agent')
+    await router.isReady()
+
+    const wrapper = mount(AgentChat, { global: { plugins: [router] } })
+    await vi.waitFor(() => expect(agent.loaded).toBe(true))
+
+    const fileInput = wrapper.find('input[type="file"]')
+    expect(fileInput.exists()).toBe(true)
+    const file = new File([pngBytes], 'wechat-bill.png', { type: 'image/png' })
+    Object.defineProperty(fileInput.element, 'files', { value: [file], configurable: true })
+    await fileInput.trigger('change')
+
+    await vi.waitFor(() => expect(wrapper.findAll('.agent-upload-thumb')).toHaveLength(1))
+    const sendBtn = wrapper.find('button[type="submit"]')
+    expect(sendBtn.attributes('disabled')).toBeUndefined()
+
+    await wrapper.find('form.agent-composer').trigger('submit')
+    await vi.waitFor(() => expect(agent.streaming).toBe(false))
+
+    expect(chatBodies).toHaveLength(1)
+    expect(chatBodies[0].message).toBe('')
+    expect(Array.isArray(chatBodies[0].images)).toBe(true)
+    expect((chatBodies[0].images as Array<{ media_type: string }>)[0].media_type).toBe('image/png')
+    expect(wrapper.findAll('.agent-msg-user .agent-msg-image-btn img')).toHaveLength(1)
+    expect(wrapper.text()).toContain('已识别微信零钱通餐饮支出 18.00 元。')
+    vi.unstubAllGlobals()
+  })
 })

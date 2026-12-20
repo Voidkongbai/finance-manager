@@ -5,6 +5,7 @@ import { ledger, loadBooks, refresh } from './ledger'
 import type {
   AgentCard,
   AgentConfig,
+  AgentImage,
   AgentMemory,
   AgentMessage,
   AgentSessionView,
@@ -247,6 +248,7 @@ async function runChatTurn(
       '/api/agent/chat',
       {
         message: userMsg.content,
+        images: retryLast ? [] : userMsg.images || [],
         active_ledger_id: ledger.id || null,
         retry_last: retryLast,
       },
@@ -332,9 +334,9 @@ async function runChatTurn(
   }
 }
 
-export async function sendMessage(rawText: string) {
+export async function sendMessage(rawText: string, images: AgentImage[] = []) {
   const text = rawText.trim()
-  if (!text || agent.streaming) return
+  if ((!text && !images.length) || agent.streaming) return
   // 仅清理纯空错误气泡；若已产出卡片或已执行工具则保留卡片，仅消除红框
   while (agent.messages.length) {
     const tail = agent.messages[agent.messages.length - 1]
@@ -349,6 +351,7 @@ export async function sendMessage(rawText: string) {
     id: `local-u-${Date.now()}`,
     role: 'user',
     content: text,
+    images: images.length ? [...images] : [],
     tool_steps: [],
     cards: [],
     created_at: new Date().toISOString(),

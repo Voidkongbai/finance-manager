@@ -28,8 +28,15 @@ class TestConnectionIn(Input):
     model: str | None = Field(default=None, max_length=200)
 
 
+class ChatImageIn(Input):
+    media_type: Literal["image/jpeg", "image/png", "image/webp", "image/gif"]
+    data: str = Field(min_length=16, max_length=6_000_000)
+    name: str = Field(default="", max_length=120)
+
+
 class ChatIn(Input):
     message: str = Field(default="", max_length=30000)
+    images: list[ChatImageIn] = Field(default_factory=list, max_length=4)
     active_ledger_id: str | None = Field(default=None, max_length=80)
     retry_last: bool = False
 
@@ -195,7 +202,12 @@ def router(path: str, authorize):
         async def event_generator():
             try:
                 async for event in agent_runtime.run_chat_stream(
-                    path, user, data.message, data.active_ledger_id, retry_last=data.retry_last
+                    path,
+                    user,
+                    data.message,
+                    data.active_ledger_id,
+                    retry_last=data.retry_last,
+                    images=[img.model_dump() for img in data.images],
                 ):
                     yield _format_sse(event)
             except DomainError as exc:

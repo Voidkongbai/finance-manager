@@ -115,6 +115,10 @@ def _extract_http_error(status: int, body_text: str, api_key: str) -> str:
         return f"模型服务限流或余额不足（HTTP 429）：{cleaned}"
     if 300 <= status < 400:
         return f"上游返回了重定向（HTTP {status}），出于凭据安全已拦截，请填写最终的 HTTPS 接口地址"
+    if status == 400:
+        lower = cleaned.lower()
+        if any(k in lower for k in ("image_url", "vision", "multimodal", "does not support image", "image input", "unknown variant")):
+            return f"上游模型返回错误（HTTP 400）：{cleaned}（提示：当前模型可能不支持图片识别，请在「设置」中切换支持视觉的多模态模型后点击「重新发送」）"
     return f"上游模型返回错误（HTTP {status}）：{cleaned}"
 
 
@@ -159,7 +163,23 @@ def _to_openai_messages(system_prompt: str, messages: list[dict[str, Any]]) -> l
     for msg in messages:
         role = msg["role"]
         if role == "user":
-            result.append({"role": "user", "content": msg.get("content") or ""})
+            images = msg.get("images") or []
+            if images:
+                parts: list[dict[str, Any]] = []
+                text = msg.get("content") or ""
+                if text:
+                    parts.append({"type": "text", "text": text})
+                for img in images:
+                    media_type = img.get("media_type") or "image/jpeg"
+                    b64 = img.get("data") or ""
+                    if b64:
+                        parts.append({
+                            "type": "image_url",
+                            "image_url": {"url": f"data:{media_type};base64,{b64}"},
+                        })
+                result.append({"role": "user", "content": parts or (msg.get("content") or "")})
+            else:
+                result.append({"role": "user", "content": msg.get("content") or ""})
         elif role == "assistant":
             entry: dict[str, Any] = {"role": "assistant", "content": msg.get("content") or ""}
             if msg.get("tool_calls"):
@@ -189,7 +209,19 @@ def _to_anthropic_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any
     for msg in messages:
         role = msg["role"]
         if role == "user":
-            blocks = [{"type": "text", "text": msg.get("content") or " "}]
+            blocks: list[dict[str, Any]] = []
+            for img in msg.get("images") or []:
+                b64 = img.get("data") or ""
+                if b64:
+                    blocks.append({
+                        "type": "image",
+                        "source": {
+                            "type": "base64",
+                            "media_type": img.get("media_type") or "image/jpeg",
+                            "data": b64,
+                        },
+                    })
+            blocks.append({"type": "text", "text": msg.get("content") or " "})
             if result and result[-1]["role"] == "user":
                 result[-1]["content"].extend(blocks)
             else:

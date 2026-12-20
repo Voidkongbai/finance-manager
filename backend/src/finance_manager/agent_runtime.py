@@ -2,9 +2,12 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 from collections.abc import AsyncIterator
 import json
 import logging
+import re
 from typing import Any
 
 from starlette.concurrency import run_in_threadpool
@@ -17,6 +20,12 @@ logger = logging.getLogger("finance_manager.agent")
 CONTEXT_LIMIT_TOKENS = 200_000
 KEEP_RECENT_TURNS = 6
 MAX_TOOL_ITERATIONS = 8
+MAX_IMAGES_PER_MESSAGE = 4
+MAX_IMAGE_BYTES = 4 * 1024 * 1024
+MAX_TOTAL_IMAGE_BYTES = 10 * 1024 * 1024
+MAX_CONTEXT_IMAGES = 6
+IMAGE_TOKEN_ESTIMATE = 1200
+ALLOWED_IMAGE_TYPES = frozenset({"image/jpeg", "image/png", "image/webp", "image/gif"})
 
 TOOL_LABELS = {
     "load_skill": "加载专业技能规程",
@@ -65,6 +74,83 @@ def _ensure_session_row(c, user_id: str) -> dict[str, Any]:
     return dict(row)
 
 
+def _detect_image_mime(raw: bytes) -> str | None:
+    if raw.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if raw.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if raw.startswith((b"GIF87a", b"GIF89a")):
+        return "image/gif"
+    if len(raw) >= 12 and raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
+        return "image/webp"
+    return None
+
+
+def _validate_and_normalize_images(raw_images: list[dict[str, Any]] | None) -> list[dict[str, str]]:
+    if not raw_images:
+        return []
+    if len(raw_images) > MAX_IMAGES_PER_MESSAGE:
+        raise DomainError(f"单条消息最多上传 {MAX_IMAGES_PER_MESSAGE} 张图片")
+    normalized: list[dict[str, str]] = []
+    total_bytes = 0
+    for idx, item in enumerate(raw_images, start=1):
+        media_type = str(item.get("media_type") or "").strip().lower()
+        if media_type not in ALLOWED_IMAGE_TYPES:
+            raise DomainError(f"第 {idx} 张图片格式不支持，仅支持 JPG、PNG、WebP、GIF")
+        raw_b64 = str(item.get("data") or "").strip()
+        if raw_b64.startswith("data:"):
+            parts = raw_b64.split(",", 1)
+            raw_b64 = parts[1].strip() if len(parts) == 2 else ""
+        cleaned_b64 = re.sub(r"\s+", "", raw_b64)
+        if not cleaned_b64:
+            raise DomainError(f"第 {idx} 张图片数据为空")
+        try:
+            decoded = base64.b64decode(cleaned_b64, validate=True)
+        except (binascii.Error, ValueError) as exc:
+            raise DomainError(f"第 {idx} 张图片编码无效") from exc
+        if not decoded:
+            raise DomainError(f"第 {idx} 张图片内容为空")
+        if len(decoded) > MAX_IMAGE_BYTES:
+            raise DomainError(f"第 {idx} 张图片超过 4MB 限制，请压缩后再试")
+        total_bytes += len(decoded)
+        if total_bytes > MAX_TOTAL_IMAGE_BYTES:
+            raise DomainError("单次上传图片总大小超过 10MB 限制")
+        detected = _detect_image_mime(decoded)
+        if detected is None:
+            raise DomainError(f"第 {idx} 张文件不是有效的 JPG/PNG/WebP/GIF 图片")
+        raw_name = str(item.get("name") or "").strip()
+        safe_name = re.sub(r"[\x00-\x1f\x7f]", "", raw_name)[:120]
+        normalized.append({
+            "media_type": detected,
+            "data": cleaned_b64,
+            "name": safe_name,
+        })
+    return normalized
+
+
+def _parse_user_meta(cards_json: str | None) -> tuple[str, list[dict[str, str]]]:
+    if not cards_json:
+        return "", []
+    try:
+        meta = json.loads(cards_json)
+    except Exception:
+        return "", []
+    if not isinstance(meta, dict):
+        return "", []
+    runtime_ctx = str(meta.get("runtime_context") or "")
+    raw_imgs = meta.get("images")
+    images: list[dict[str, str]] = []
+    if isinstance(raw_imgs, list):
+        for img in raw_imgs:
+            if isinstance(img, dict) and img.get("media_type") and img.get("data"):
+                images.append({
+                    "media_type": str(img["media_type"]),
+                    "data": str(img["data"]),
+                    "name": str(img.get("name") or ""),
+                })
+    return runtime_ctx, images
+
+
 def _load_active_llm_messages(c, user_id: str) -> list[dict[str, Any]]:
     rows = c.execute(
         "SELECT id,role,content,tool_calls_json,tool_call_id,tool_name,cards_json,token_estimate,created_at "
@@ -74,13 +160,13 @@ def _load_active_llm_messages(c, user_id: str) -> list[dict[str, Any]]:
     msgs: list[dict[str, Any]] = []
     for r in rows:
         content = r["content"]
+        images: list[dict[str, str]] = []
         if r["role"] == "user" and r["cards_json"]:
-            try:
-                meta = json.loads(r["cards_json"])
-                if isinstance(meta, dict) and meta.get("runtime_context"):
-                    content = f"{content}\n\n{meta['runtime_context']}"
-            except Exception:
-                pass
+            runtime_ctx, images = _parse_user_meta(r["cards_json"])
+            if not content and images:
+                content = f"（用户上传了 {len(images)} 张图片，请结合图片内容处理）"
+            if runtime_ctx:
+                content = f"{content}\n\n{runtime_ctx}" if content else runtime_ctx
         item: dict[str, Any] = {
             "id": r["id"],
             "role": r["role"],
@@ -88,6 +174,8 @@ def _load_active_llm_messages(c, user_id: str) -> list[dict[str, Any]]:
             "token_estimate": r["token_estimate"],
             "created_at": r["created_at"],
         }
+        if images:
+            item["images"] = images
         if r["tool_calls_json"]:
             try:
                 item["tool_calls"] = json.loads(r["tool_calls_json"])
@@ -98,6 +186,20 @@ def _load_active_llm_messages(c, user_id: str) -> list[dict[str, Any]]:
         if r["tool_name"]:
             item["tool_name"] = r["tool_name"]
         msgs.append(item)
+
+    # 限制上下文中同时携带的历史原图总数，避免多轮附图导致请求体过大
+    kept_images = 0
+    for item in reversed(msgs):
+        imgs = item.get("images")
+        if not imgs:
+            continue
+        if kept_images == 0 or kept_images + len(imgs) <= MAX_CONTEXT_IMAGES:
+            kept_images += len(imgs)
+        else:
+            count = len(imgs)
+            item.pop("images", None)
+            note = f"[此前附带 {count} 张历史图片，已省略原图，请参考上文识别结果]"
+            item["content"] = f"{note}\n{item['content']}" if item["content"] else note
     return msgs
 
 
@@ -208,9 +310,11 @@ def _format_transcript_for_summary(old_summary: str, to_compact: list[dict[str, 
                 content = content[:2500] + "…"
             lines.append(prefix + (content or "(仅调用工具)"))
         else:
+            img_count = len(msg.get("images") or [])
+            img_tag = f"[附带 {img_count} 张图片] " if img_count else ""
             if len(content) > 2500:
                 content = content[:2500] + "…"
-            lines.append(f"[用户]: {content}")
+            lines.append(f"[用户]: {img_tag}{content}")
     joined = "\n".join(lines)
     if len(joined) > 60_000:
         joined = joined[:20_000] + "\n…(中间较早细节已省略)…\n" + joined[-35_000:]
@@ -490,10 +594,12 @@ def get_session_view(db_path: str, user_id: str, username: str, active_ledger_id
                 pending_cards = []
                 pending_partial_texts = []
                 last_tool_meta = None
+                _, user_images = _parse_user_meta(r["cards_json"]) if role == "user" else ("", [])
                 timeline.append({
                     "id": r["id"],
                     "role": role,
                     "content": r["content"],
+                    "images": user_images,
                     "tool_steps": [],
                     "cards": [],
                     "compacted": bool(r["compacted"]),
@@ -547,6 +653,7 @@ async def run_chat_stream(
     active_ledger_id: str | None = None,
     *,
     retry_last: bool = False,
+    images: list[dict[str, Any]] | None = None,
 ) -> AsyncIterator[dict[str, Any]]:
     user_id = user["id"]
     username = user["username"]
@@ -557,8 +664,9 @@ async def run_chat_stream(
     async with lock:
         cfg = await run_in_threadpool(load_decrypted_config, db_path, user_id)
         cleaned = (message or "").strip()
-        if not retry_last and not cleaned:
-            raise DomainError("请输入你想记账或咨询的内容")
+        normalized_images = _validate_and_normalize_images(images)
+        if not retry_last and not cleaned and not normalized_images:
+            raise DomainError("请输入你想记账或咨询的内容，或上传图片")
         if len(cleaned) > 30_000:
             raise DomainError("单条消息不能超过 30,000 字符")
 
@@ -576,17 +684,26 @@ async def run_chat_stream(
                         c.execute("UPDATE agent_sessions SET updated_at=? WHERE user_id=?", (ts, user_id))
                         return user_row["id"], user_row["created_at"], resumed_steps, resumed_cards
                     last_row = c.execute(
-                        "SELECT id,role,content,created_at FROM agent_messages "
+                        "SELECT id,role,content,cards_json,created_at FROM agent_messages "
                         "WHERE user_id=? AND compacted=0 ORDER BY id DESC LIMIT 1",
                         (user_id,),
                     ).fetchone()
                     if last_row and last_row["role"] == "user":
                         reused_content = last_row["content"] or cleaned
-                        user_tokens = estimate_tokens(reused_content) + estimate_tokens(runtime_ctx)
+                        _, existing_images = _parse_user_meta(last_row["cards_json"])
+                        kept_images = existing_images or normalized_images
+                        reused_meta: dict[str, Any] = {"runtime_context": runtime_ctx}
+                        if kept_images:
+                            reused_meta["images"] = kept_images
+                        user_tokens = (
+                            estimate_tokens(reused_content)
+                            + estimate_tokens(runtime_ctx)
+                            + len(kept_images) * IMAGE_TOKEN_ESTIMATE
+                        )
                         c.execute(
                             "UPDATE agent_messages SET cards_json=?, token_estimate=? WHERE id=? AND user_id=?",
                             (
-                                json.dumps({"runtime_context": runtime_ctx}, ensure_ascii=False),
+                                json.dumps(reused_meta, ensure_ascii=False),
                                 user_tokens,
                                 last_row["id"],
                                 user_id,
@@ -617,9 +734,16 @@ async def run_chat_stream(
                                 "UPDATE agent_pending_actions SET message_id=? WHERE id=? AND user_id=?",
                                 (arch_id, card["action_id"], user_id),
                             )
-                if not cleaned:
+                if not cleaned and not normalized_images:
                     raise DomainError("没有可重新发送的用户消息")
-                user_tokens = estimate_tokens(cleaned) + estimate_tokens(runtime_ctx)
+                user_meta: dict[str, Any] = {"runtime_context": runtime_ctx}
+                if normalized_images:
+                    user_meta["images"] = normalized_images
+                user_tokens = (
+                    estimate_tokens(cleaned)
+                    + estimate_tokens(runtime_ctx)
+                    + len(normalized_images) * IMAGE_TOKEN_ESTIMATE
+                )
                 cur = c.execute(
                     "INSERT INTO agent_messages(user_id,role,content,cards_json,token_estimate,compacted,created_at) "
                     "VALUES(?,?,?,?,?,0,?)",
@@ -627,7 +751,7 @@ async def run_chat_stream(
                         user_id,
                         "user",
                         cleaned,
-                        json.dumps({"runtime_context": runtime_ctx}, ensure_ascii=False),
+                        json.dumps(user_meta, ensure_ascii=False),
                         user_tokens,
                         ts,
                     ),

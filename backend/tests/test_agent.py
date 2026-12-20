@@ -781,3 +781,128 @@ def test_agent_tool_card_preserved_on_step2_error_and_retry_resumes_from_tool(tm
         assert not sess_final["messages"][1].get("error")
         txs_final = client.get(f"/api/ledgers/{lid}/transactions").json()["items"]
         assert len(txs_final) == 1
+
+
+def test_agent_image_upload_multimodal_skill_and_retry(tmp_path, monkeypatch):
+    """支持纯图上传记账、OpenAI/Anthropic 多模态协议转换、重试保图、非法图片拦截与 image-bookkeeping Skill。"""
+    import base64
+    from finance_manager.models import DomainError
+
+    monkeypatch.setenv("LLM_BASE_URL", "https://api.deepseek.com/v1")
+    monkeypatch.setenv("LLM_API_KEY", "sk-test-image-bookkeeping-1234")
+    monkeypatch.setenv("LLM_MODEL", "gpt-4o-mini")
+    monkeypatch.setenv("LLM_API_FORMAT", "openai")
+    path, client = _make_client(tmp_path, name="agent_images.db")
+
+    # 1x1 透明 PNG
+    png_bytes = base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="
+    )
+    png_b64 = base64.b64encode(png_bytes).decode("ascii")
+
+    # 校验 OpenAI 与 Anthropic 多模态消息序列化格式
+    sample_msgs = [
+        {
+            "role": "user",
+            "content": "帮我记账",
+            "images": [{"media_type": "image/png", "data": png_b64, "name": "bill.png"}],
+        }
+    ]
+    oa_msgs = agent_llm._to_openai_messages("sys", sample_msgs)
+    assert isinstance(oa_msgs[1]["content"], list)
+    assert oa_msgs[1]["content"][0] == {"type": "text", "text": "帮我记账"}
+    assert oa_msgs[1]["content"][1]["type"] == "image_url"
+    assert oa_msgs[1]["content"][1]["image_url"]["url"] == f"data:image/png;base64,{png_b64}"
+
+    anth_msgs = agent_llm._to_anthropic_messages(sample_msgs)
+    assert anth_msgs[0]["content"][0]["type"] == "image"
+    assert anth_msgs[0]["content"][0]["source"] == {
+        "type": "base64",
+        "media_type": "image/png",
+        "data": png_b64,
+    }
+    assert anth_msgs[0]["content"][-1] == {"type": "text", "text": "帮我记账"}
+
+    with client:
+        seeded = _seed_user_ledger(path, client, "vision_owner")
+        h = seeded["headers"]
+        lid = seeded["ledger"]["id"]
+
+        # 1. 内置 image-bookkeeping Skill 可见且可加载，包含账户与支出类型关键词规则
+        skills = client.get("/api/agent/skills").json()["items"]
+        assert any(s["name"] == "image-bookkeeping" and s["builtin"] for s in skills)
+        loaded_skill, _, _ = agent_tools.dispatch_tool(
+            path, seeded["user_id"], "smart", "load_skill", {"skill_name": "image-bookkeeping"}
+        )
+        assert "账户关键词" in loaded_skill["instructions"]
+        assert "支出与收入类型关键词" in loaded_skill["instructions"]
+
+        # 2. 伪造非图片字节流必须被拒绝
+        fake_b64 = base64.b64encode(b"<svg onload=alert(1)>").decode("ascii")
+        bad_resp = client.post(
+            "/api/agent/chat",
+            json={
+                "message": "记账",
+                "images": [{"media_type": "image/png", "data": fake_b64, "name": "evil.png"}],
+                "active_ledger_id": lid,
+            },
+            headers=h,
+        )
+        assert bad_resp.status_code == 200
+        bad_events = [json.loads(line[5:].strip()) for line in bad_resp.text.splitlines() if line.startswith("data:")]
+        assert any(e["type"] == "error" and "不是有效" in e["message"] for e in bad_events)
+
+        # 3. 仅传图片不写文字：首次上游失败，重试时必须保留已存图片且不重复插用户消息
+        calls: list[list[dict]] = []
+
+        async def fake_vision_stream(**kwargs):
+            calls.append(kwargs["messages"])
+            if len(calls) == 1:
+                raise DomainError("模型限流，请稍后重试", 502)
+            yield {"type": "text_delta", "text": "已识别支付截图。"}
+            yield {
+                "type": "done",
+                "text": "已识别支付截图。",
+                "tool_calls": [],
+                "usage": {"prompt_tokens": 1350, "completion_tokens": 20, "total_tokens": 1370},
+                "finish_reason": "stop",
+                "saw_reasoning": False,
+            }
+
+        monkeypatch.setattr(agent_llm, "stream_completion", fake_vision_stream)
+
+        r1 = client.post(
+            "/api/agent/chat",
+            json={
+                "message": "",
+                "images": [{"media_type": "image/png", "data": png_b64, "name": "wechat.png"}],
+                "active_ledger_id": lid,
+            },
+            headers=h,
+        )
+        assert r1.status_code == 200
+        ev1 = [json.loads(line[5:].strip()) for line in r1.text.splitlines() if line.startswith("data:")]
+        assert any(e["type"] == "error" for e in ev1)
+        assert len(calls[0][0]["images"]) == 1
+
+        # 刷新会话可见已上传图片
+        sess1 = client.get("/api/agent/session").json()
+        assert len(sess1["messages"]) == 1
+        assert sess1["messages"][0]["role"] == "user"
+        assert len(sess1["messages"][0]["images"]) == 1
+        assert sess1["messages"][0]["images"][0]["media_type"] == "image/png"
+
+        # 重试时不传 images，后端自动复用已保存图片
+        r2 = client.post(
+            "/api/agent/chat",
+            json={"message": "", "images": [], "active_ledger_id": lid, "retry_last": True},
+            headers=h,
+        )
+        assert r2.status_code == 200
+        ev2 = [json.loads(line[5:].strip()) for line in r2.text.splitlines() if line.startswith("data:")]
+        assert any(e["type"] == "done" and "已识别支付截图" in e["message"]["content"] for e in ev2)
+        assert len(calls[1][0]["images"]) == 1
+
+        sess2 = client.get("/api/agent/session").json()
+        assert [m["role"] for m in sess2["messages"]] == ["user", "assistant"]
+        assert len(sess2["messages"][0]["images"]) == 1

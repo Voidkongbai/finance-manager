@@ -1,6 +1,13 @@
 export type ApiFormat = 'auto' | 'openai' | 'anthropic'
 export type WriteMode = 'smart' | 'confirm_all' | 'auto_all'
 export type MemoryCategory = 'habit' | 'mapping' | 'budget' | 'note'
+export type AgentImageMime = 'image/jpeg' | 'image/png' | 'image/webp' | 'image/gif'
+
+export interface AgentImage {
+  media_type: AgentImageMime
+  data: string
+  name?: string
+}
 
 export interface AgentConfig {
   configured: boolean
@@ -62,6 +69,7 @@ export interface AgentMessage {
   id: number | string
   role: 'user' | 'assistant' | 'system_notice'
   content: string
+  images?: AgentImage[]
   tool_steps: AgentToolStep[]
   cards: AgentCard[]
   compacted?: boolean
