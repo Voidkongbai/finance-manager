@@ -7,14 +7,26 @@ import secrets
 from fastapi.testclient import TestClient
 import pytest
 
-from finance_manager import agent_crypto, agent_llm, agent_runtime, agent_tools, db, security
+from finance_manager import agent_crypto, agent_llm, agent_runtime, agent_tools, agent_web, db, security
 from finance_manager.api import create_app
 
 
 @pytest.fixture(autouse=True)
 def _isolate_env(tmp_path, monkeypatch):
     monkeypatch.setenv("ENV_FILE", str(tmp_path / "isolated.env"))
-    for key in ("LLM_BASE_URL", "LLM_API_KEY", "LLM_MODEL", "LLM_API_FORMAT", "LLM_USE_PROXY", "ALLOW_LOCAL_LLM", "AGENT_PROXY_URL"):
+    for key in (
+        "LLM_BASE_URL",
+        "LLM_API_KEY",
+        "LLM_MODEL",
+        "LLM_API_FORMAT",
+        "LLM_USE_PROXY",
+        "ALLOW_LOCAL_LLM",
+        "AGENT_PROXY_URL",
+        "WEB_SEARCH_ENABLED",
+        "EXA_API_KEY",
+        "WEB_SEARCH_MCP_URL",
+        "WEB_SEARCH_USE_PROXY",
+    ):
         monkeypatch.delenv(key, raising=False)
 
 
@@ -906,3 +918,162 @@ def test_agent_image_upload_multimodal_skill_and_retry(tmp_path, monkeypatch):
         sess2 = client.get("/api/agent/session").json()
         assert [m["role"] for m in sess2["messages"]] == ["user", "assistant"]
         assert len(sess2["messages"][0]["images"]) == 1
+
+
+def test_web_search_and_fetch_tools_ssrf_and_env_toggle(tmp_path, monkeypatch):
+    import httpx
+
+    path, client = _make_client(tmp_path, "web_search.sqlite3")
+    with client:
+        data = _seed_user_ledger(path, client, "web_user")
+        uid = data["user_id"]
+
+        # 1. 内置 shopping-advisor Skill 可加载，默认启用 Exa 免 Key 联网工具
+        skill_res, _, _ = agent_tools.dispatch_tool(
+            path, uid, "smart", "load_skill", {"skill_name": "shopping-advisor"}
+        )
+        assert skill_res["name"] == "shopping-advisor"
+        assert "web_search" in skill_res["instructions"]
+
+        cfg0 = client.get("/api/agent/config").json()
+        assert cfg0["web_search_enabled"] is True
+        assert cfg0["web_search_provider"] == "Exa MCP"
+        assert cfg0["web_search_has_key"] is False
+        assert cfg0["web_search_key_hint"] == ""
+        active_names = {t["function"]["name"] for t in agent_tools.active_tool_schemas()}
+        assert {"web_search", "web_fetch"} <= active_names
+
+        # 2. Mock Exa MCP SSE 响应，验证 web_search 与 web_fetch 解析及代理回退
+        recorded_calls: list[dict] = []
+
+        class _FakeResponse:
+            def __init__(self, status_code: int, text: str, content_type: str = "text/event-stream"):
+                self.status_code = status_code
+                self.text = text
+                self.headers = {"content-type": content_type}
+
+            def json(self):
+                return json.loads(self.text)
+
+        class _FakeClient:
+            def __init__(self, *, proxy=None, **kwargs):
+                self.proxy = proxy
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def post(self, url, headers=None, json=None):
+                recorded_calls.append({"url": url, "proxy": self.proxy, "body": json})
+                # 首次模拟代理不可达，验证 auto 模式自动回退直连
+                if self.proxy and len(recorded_calls) == 1:
+                    raise httpx.ProxyError("proxy offline")
+                tool = json["params"]["name"]
+                if tool == "web_search_exa":
+                    payload = {
+                        "jsonrpc": "2.0",
+                        "id": 1,
+                        "result": {
+                            "content": [
+                                {
+                                    "type": "text",
+                                    "text": (
+                                        "Title: 芙丽芳丝净润洗面霜 100g 京东好价\n"
+                                        "URL: https://www.smzdm.com/p/187650728/\n"
+                                        "Published: 2026-12-11T01:10:00.000Z\n"
+                                        "Highlights:\n京东活动实付约 72 元。\n"
+                                    ),
+                                }
+                            ]
+                        },
+                    }
+                    return _FakeResponse(200, f"event: message\ndata: {__import__('json').dumps(payload, ensure_ascii=False)}\n\n")
+                payload = {
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "result": {
+                        "content": [
+                            {"type": "text", "text": "# 商品详情\n参考价 72 元，氨基酸配方温和清洁。"}
+                        ]
+                    },
+                }
+                return _FakeResponse(200, __import__("json").dumps(payload, ensure_ascii=False), "application/json")
+
+        monkeypatch.setattr(agent_web.httpx, "Client", _FakeClient)
+        _write_env(tmp_path, ["AGENT_PROXY_URL=http://127.0.0.1:7897"])
+
+        search_res, cards, mutated = agent_tools.dispatch_tool(
+            path,
+            uid,
+            "smart",
+            "web_search",
+            {"query": "芙丽芳丝 洗面奶 100g 价格", "num_results": 3},
+        )
+        assert cards == [] and mutated is False
+        assert search_res["provider"] == "Exa MCP"
+        assert search_res["result_count"] == 1
+        assert search_res["sources"][0]["url"] == "https://www.smzdm.com/p/187650728/"
+        assert "72 元" in search_res["content"]
+        # 代理失败后已自动回退直连
+        assert recorded_calls[0]["proxy"] == "http://127.0.0.1:7897"
+        assert recorded_calls[1]["proxy"] is None
+
+        fetch_res, _, _ = agent_tools.dispatch_tool(
+            path,
+            uid,
+            "smart",
+            "web_fetch",
+            {"urls": ["https://www.smzdm.com/p/187650728/?from=test#top"]},
+        )
+        assert fetch_res["urls"] == ["https://www.smzdm.com/p/187650728/?from=test"]
+        assert "氨基酸配方" in fetch_res["content"]
+
+        # 3. web_fetch 严格拦截内网/回环/云元数据地址（即使开启 ALLOW_LOCAL_LLM=1 也绝不放行）
+        _write_env(tmp_path, ["ALLOW_LOCAL_LLM=1"])
+        for bad_url in (
+            "http://127.0.0.1:8000/health",
+            "http://localhost:8000/api/auth/me",
+            "http://169.254.169.254/latest/meta-data",
+            "https://192.168.1.1/admin",
+            "https://nas.local/secret",
+            "ftp://example.com/file",
+        ):
+            err_res, _, _ = agent_tools.dispatch_tool(path, uid, "smart", "web_fetch", {"urls": [bad_url]})
+            assert "error" in err_res, f"{bad_url} should be blocked"
+
+        # 4. 配置可选 EXA_API_KEY：仅暴露脱敏提示，请求 URL 带 Key，且 429 报错脱敏不泄密
+        secret_exa = "exa-secret-key-xyz9988"
+        _write_env(tmp_path, [f"EXA_API_KEY={secret_exa}", "WEB_SEARCH_USE_PROXY=0"])
+        cfg1_resp = client.get("/api/agent/config")
+        assert secret_exa not in cfg1_resp.text
+        cfg1 = cfg1_resp.json()
+        assert cfg1["web_search_has_key"] is True
+        assert cfg1["web_search_key_hint"] == "exa••••9988"
+
+        recorded_calls.clear()
+        res_with_key, _, _ = agent_tools.dispatch_tool(
+            path, uid, "smart", "web_search", {"query": "蓝牙耳机 推荐"}
+        )
+        assert "error" not in res_with_key
+        assert f"exaApiKey={secret_exa}" in recorded_calls[0]["url"]
+
+        class _RateLimitClient(_FakeClient):
+            def post(self, url, headers=None, json=None):
+                return _FakeResponse(429, f"rate limited for {secret_exa}")
+
+        monkeypatch.setattr(agent_web.httpx, "Client", _RateLimitClient)
+        rl_res, _, _ = agent_tools.dispatch_tool(path, uid, "smart", "web_search", {"query": "洗衣液"})
+        assert "error" in rl_res
+        assert "频率限制" in rl_res["error"]
+        assert secret_exa not in rl_res["error"]
+
+        # 5. WEB_SEARCH_ENABLED=0 时隐藏工具并阻止调用
+        _write_env(tmp_path, ["WEB_SEARCH_ENABLED=0"])
+        cfg_off = client.get("/api/agent/config").json()
+        assert cfg_off["web_search_enabled"] is False
+        off_names = {t["function"]["name"] for t in agent_tools.active_tool_schemas()}
+        assert "web_search" not in off_names and "web_fetch" not in off_names
+        disabled_res, _, _ = agent_tools.dispatch_tool(path, uid, "smart", "web_search", {"query": "测试"})
+        assert "关闭" in disabled_res["error"]

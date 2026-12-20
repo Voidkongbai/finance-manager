@@ -22,12 +22,13 @@
 
 ### 3. 内置 AI 财务助手（Agent）
 - **本地 `.env` 统一托管模型凭据**：`LLM_BASE_URL`、`LLM_API_KEY`、`LLM_MODEL`、`LLM_API_FORMAT` 与代理设置均由本地 `.env`（或环境变量）管理，**网页端不提供修改接口地址和 API Key 的入口，也不向数据库持久化任何 API Key**；修改 `.env` 后可直接生效，前端仅展示脱敏尾号（如 `sk-••••uRew`）并支持拉取模型列表、切换模型与测试连接。自动兼容 **OpenAI 兼容接口**（DeepSeek、千问、OpenRouter、本地 Ollama 等）与 **Anthropic `/v1/messages`**。
-- **12 个财务领域 Tools**：
+- **14 个财务与联网领域 Tools**：
   - 查账与分析：`get_workspace_context`（账本/账户/分类词典与余额）、`search_transactions`（含备注与金额区间检索）、`analyze_finances`（整数分精确统计与环比上期涨跌幅）、`inspect_recurring_and_assets`（周期账单与实物资产）。
   - 记账与管理：`record_transactions`（单/批量录入）、`reconcile_account_balance`（**一键对账补差**，输入实际余额自动算差额对齐账面）、`modify_or_void_transaction`、`manage_taxonomy`、`manage_recurring_bill`、`manage_physical_asset`。
+  - 联网查商品与消费决策：`web_search`、`web_fetch`（默认接入 Exa 托管 MCP，**免 API Key 即开即用**，可查商品参考价、什么值得买历史好价、口碑评测并结合账本余额给预算建议；支持在 `.env` 中通过 `WEB_SEARCH_ENABLED=0` 关闭或配置可选 `EXA_API_KEY` 提额）。
   - 技能与记忆：`load_skill`、`manage_memory`。
-- **6 大内置财务 Skills + 自定义 Skill**：
-  - 内置 `quick-bookkeeping`（极简口语速记与同音错别字账户容错）、`balance-reconciliation`（对账补差）、`financial-analysis`（多维收支诊断）、`batch-bill-import`（多行账单文本批量解析）、`recurring-steward`（周期订阅管家）、`asset-valuation`（实物资产折旧评估），按需渐进加载，并支持在网页端新增或编辑自定义 Skill。
+- **8 大内置专业 Skills + 自定义 Skill**：
+  - 内置 `quick-bookkeeping`（极简口语速记与同音错别字账户容错）、`image-bookkeeping`（支付截图/小票识图记账）、`shopping-advisor`（商品查价与结合预算的消费决策顾问）、`balance-reconciliation`（对账补差）、`financial-analysis`（多维收支诊断）、`batch-bill-import`（多行账单文本批量解析）、`recurring-steward`（周期订阅管家）、`asset-valuation`（实物资产折旧评估），按需渐进加载，并支持在网页端新增或编辑自定义 Skill。
 - **单会话可配置上下文压缩与长期记忆**：
   - 每用户维护全局唯一持久会话，支持自定义自动压缩阈值（默认 `200k`，范围 `16k – 1000k`，内置 `64k/100k/128k/200k/400k` 快捷预设），超阈值自动将早期对话浓缩为 `<session_summary>` 并保留最近 6 轮原文，同时支持手动压缩与清空。
   - 长期记账偏好与账户/分类映射独立存于 `agent_memories`，跨压缩永久保留。
@@ -173,6 +174,9 @@ LLM_API_FORMAT=auto
 | `LLM_USE_PROXY` | `0` | 设为 `1` 时经 `AGENT_PROXY_URL` 访问海外模型供应商 |
 | `AGENT_PROXY_URL` | `http://127.0.0.1:7897` | 开启 `LLM_USE_PROXY=1` 时使用的代理地址（亦可读取 `HTTPS_PROXY`） |
 | `ALLOW_LOCAL_LLM` | `0` | 设为 `1` 时允许 Agent 连接本机回环地址（如本地 Ollama） |
+| `WEB_SEARCH_ENABLED` | `1` | 是否开启 Agent 联网查商品工具（`web_search` / `web_fetch`），设为 `0` 关闭 |
+| `EXA_API_KEY` | *(空)* | 可选：Exa API Key，留空时免 Key 使用托管 MCP，填写可提升速率额度 |
+| `WEB_SEARCH_USE_PROXY` | `auto` | 联网搜索代理策略：`auto`（自动直连/代理回退）/ `1`（强制代理）/ `0`（强制直连） |
 | `APP_MODE` | `development` | `development` 或 `production`（生产模式要求 `APP_ORIGIN` 为 HTTPS） |
 | `APP_ORIGIN` | `http://127.0.0.1:8000` | 唯一可信站点来源，用于精确校验 `Host` 与 `Origin` |
 | `DATABASE_PATH` | `data/finance.sqlite3` | SQLite 数据库路径；结构升级前自动生成 `pre-migrate-*.sqlite3` 备份 |

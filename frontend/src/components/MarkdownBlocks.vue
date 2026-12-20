@@ -30,6 +30,15 @@ function isCompactKvList(block: MarkdownBlock): boolean {
         <template v-for="(span, si) in block.spans" :key="si">
           <strong v-if="span.type === 'bold'">{{ span.text }}</strong>
           <code v-else-if="span.type === 'code'">{{ span.text }}</code>
+          <a
+            v-else-if="span.type === 'link' && span.href"
+            class="agent-md-link"
+            :href="span.href"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            {{ span.text }}
+          </a>
           <template v-else>{{ span.text }}</template>
         </template>
       </h4>
@@ -37,6 +46,15 @@ function isCompactKvList(block: MarkdownBlock): boolean {
         <template v-for="(span, si) in block.spans" :key="si">
           <strong v-if="span.type === 'bold'">{{ span.text }}</strong>
           <code v-else-if="span.type === 'code'">{{ span.text }}</code>
+          <a
+            v-else-if="span.type === 'link' && span.href"
+            class="agent-md-link"
+            :href="span.href"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            {{ span.text }}
+          </a>
           <template v-else>{{ span.text }}</template>
         </template>
       </p>
@@ -50,6 +68,15 @@ function isCompactKvList(block: MarkdownBlock): boolean {
           <template v-for="(span, si) in item" :key="si">
             <strong v-if="span.type === 'bold'">{{ span.text }}</strong>
             <code v-else-if="span.type === 'code'">{{ span.text }}</code>
+            <a
+              v-else-if="span.type === 'link' && span.href"
+              class="agent-md-link"
+              :href="span.href"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              {{ span.text }}
+            </a>
             <template v-else>{{ span.text }}</template>
           </template>
         </li>
@@ -66,6 +93,15 @@ function isCompactKvList(block: MarkdownBlock): boolean {
                 <template v-for="(span, si) in cell" :key="si">
                   <strong v-if="span.type === 'bold'">{{ span.text }}</strong>
                   <code v-else-if="span.type === 'code'">{{ span.text }}</code>
+                  <a
+                    v-else-if="span.type === 'link' && span.href"
+                    class="agent-md-link"
+                    :href="span.href"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    {{ span.text }}
+                  </a>
                   <template v-else>{{ span.text }}</template>
                 </template>
               </th>
@@ -77,6 +113,15 @@ function isCompactKvList(block: MarkdownBlock): boolean {
                 <template v-for="(span, si) in cell" :key="si">
                   <strong v-if="span.type === 'bold'">{{ span.text }}</strong>
                   <code v-else-if="span.type === 'code'">{{ span.text }}</code>
+                  <a
+                    v-else-if="span.type === 'link' && span.href"
+                    class="agent-md-link"
+                    :href="span.href"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    {{ span.text }}
+                  </a>
                   <template v-else>{{ span.text }}</template>
                 </template>
               </td>

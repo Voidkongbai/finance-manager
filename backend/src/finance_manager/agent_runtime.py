@@ -40,6 +40,8 @@ TOOL_LABELS = {
     "manage_taxonomy": "管理账本、账户或分类",
     "manage_recurring_bill": "管理周期账单",
     "manage_physical_asset": "管理实物资产",
+    "web_search": "联网搜索商品与公开信息",
+    "web_fetch": "读取网页正文详情",
 }
 
 _USER_LOCKS: dict[str, asyncio.Lock] = {}
@@ -806,7 +808,7 @@ async def run_chat_stream(
                 model=cfg["model"],
                 system_prompt=system_prompt,
                 messages=active_msgs,
-                tools=agent_tools.TOOL_SCHEMAS,
+                tools=agent_tools.active_tool_schemas(),
                 api_format=cfg["api_format"],
                 use_proxy=cfg["use_proxy"],
             ):

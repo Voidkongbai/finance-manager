@@ -367,7 +367,7 @@ function displayPendingTitle(card: PendingActionCard): string {
             <details v-if="msg.tool_steps.length" class="agent-tools-fold">
               <summary>
                 <span>
-                  已执行 {{ msg.tool_steps.length }} 步财务工具
+                  已执行 {{ msg.tool_steps.length }} 步工具
                   <template v-if="msg.tool_steps.some((s) => s.running)">（进行中…）</template>
                 </span>
               </summary>

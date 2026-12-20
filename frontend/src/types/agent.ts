@@ -24,6 +24,11 @@ export interface AgentConfig {
   context_limit: number
   allow_local_llm: boolean
   proxy_default: string | null
+  web_search_enabled?: boolean
+  web_search_provider?: string
+  web_search_has_key?: boolean
+  web_search_key_hint?: string
+  web_search_error?: string
   updated_at: string | null
 }
 

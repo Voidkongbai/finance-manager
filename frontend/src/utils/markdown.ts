@@ -1,6 +1,19 @@
 export interface InlineSpan {
-  type: 'text' | 'bold' | 'code'
+  type: 'text' | 'bold' | 'code' | 'link'
   text: string
+  href?: string
+}
+
+function safeHref(raw: string): string | null {
+  const cleaned = raw.trim()
+  if (!/^https?:\/\/[^\s<>]+$/i.test(cleaned)) return null
+  try {
+    const url = new URL(cleaned)
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return null
+    return url.toString()
+  } catch {
+    return null
+  }
 }
 
 export type MarkdownBlock =
@@ -12,14 +25,19 @@ export type MarkdownBlock =
 
 export function parseInline(text: string): InlineSpan[] {
   const spans: InlineSpan[] = []
-  const pattern = /(`[^`]+`|\*\*[^*]+\*\*)/g
+  const pattern = /(`[^`]+`|\*\*[^*]+\*\*|\[([^\]\n]+)\]\(([^)\s]+)\))/g
   let last = 0
   let match: RegExpExecArray | null
   while ((match = pattern.exec(text)) !== null) {
     if (match.index > last) spans.push({ type: 'text', text: text.slice(last, match.index) })
     const token = match[0]
     if (token.startsWith('`')) spans.push({ type: 'code', text: token.slice(1, -1) })
-    else spans.push({ type: 'bold', text: token.slice(2, -2) })
+    else if (token.startsWith('**')) spans.push({ type: 'bold', text: token.slice(2, -2) })
+    else {
+      const href = safeHref(match[3] || '')
+      if (href) spans.push({ type: 'link', text: match[2] || href, href })
+      else spans.push({ type: 'text', text: token })
+    }
     last = match.index + token.length
   }
   if (last < text.length) spans.push({ type: 'text', text: text.slice(last) })

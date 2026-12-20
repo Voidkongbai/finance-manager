@@ -358,6 +358,25 @@ async function onDeleteSkill(id: string) {
                 {{ agent.config?.use_proxy ? `代理 ${agent.config.proxy_default || ''}` : '直连' }}
               </dd>
             </div>
+            <div class="agent-env-row">
+              <dt>联网查商品</dt>
+              <dd :class="{ 'agent-env-missing': agent.config?.web_search_enabled === false }">
+                <template v-if="agent.config?.web_search_error">
+                  配置异常（{{ agent.config.web_search_error }}）
+                </template>
+                <template v-else-if="agent.config?.web_search_enabled === false">
+                  已关闭（WEB_SEARCH_ENABLED=0）
+                </template>
+                <template v-else-if="agent.config?.web_search_has_key">
+                  已启用 · {{ agent.config?.web_search_provider || 'Exa MCP' }}（{{
+                    agent.config.web_search_key_hint
+                  }}）
+                </template>
+                <template v-else>
+                  已启用 · {{ agent.config?.web_search_provider || 'Exa MCP' }}（免 Key）
+                </template>
+              </dd>
+            </div>
           </dl>
 
           <AlertMessage v-if="agent.config?.config_error" :message="agent.config.config_error" />

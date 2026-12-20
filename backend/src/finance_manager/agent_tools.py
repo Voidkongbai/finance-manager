@@ -1,4 +1,4 @@
-"""Agent 12 个财务领域 Tool 定义、服务端鉴权执行器与分级待确认动作机制。"""
+"""Agent 财务与联网领域 Tool 定义、服务端鉴权执行器与分级待确认动作机制。"""
 from __future__ import annotations
 
 from calendar import monthrange
@@ -11,7 +11,7 @@ from uuid import uuid4
 
 from pydantic import ValidationError
 
-from . import accounts, agent_prompts, assets, db, recurring, service
+from . import accounts, agent_crypto, agent_prompts, agent_web, assets, db, recurring, service
 from .asset_models import AssetCreate, AssetStatus, AssetUpdate, ValuationCreate
 from .models import (
     AccountIn, CategoryIconIn, CategoryIn, DomainError, LedgerIn, RecurringBillIn,
@@ -83,7 +83,7 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "load_skill",
-            "description": "按需加载指定专业财务 Skill 的完整 SOP 和业务口径规程（例如 quick-bookkeeping、balance-reconciliation、financial-analysis、batch-bill-import、recurring-steward、asset-valuation 或用户自定义 Skill）。",
+            "description": "按需加载指定专业财务 Skill 的完整 SOP 和业务口径规程（例如 quick-bookkeeping、image-bookkeeping、shopping-advisor、balance-reconciliation、financial-analysis、batch-bill-import、recurring-steward、asset-valuation 或用户自定义 Skill）。",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -346,7 +346,78 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "web_search",
+            "description": "联网搜索公开网页信息（由 Exa 驱动）。适合查询商品参考价、促销好价（如什么值得买/京东/天猫公开价）、参数规格、用户口碑评测、同价位平替或汇率/消费攻略，便于结合账本预算给出消费决策建议。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "自然语言搜索查询，建议包含品牌、型号、规格及场景词（如“芙丽芳丝净润洗面霜 100g 京东 淘宝 价格 什么值得买 评测”）",
+                    },
+                    "objective": {
+                        "type": "string",
+                        "description": "本次搜索目标，说明优先参考哪些来源以及重点提取哪些价格/参数/口碑信息",
+                    },
+                    "num_results": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 8,
+                        "default": 5,
+                        "description": "返回搜索结果条数（1–8，默认 5）",
+                    },
+                },
+                "required": ["query"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "web_fetch",
+            "description": "读取指定公开网页 URL 的正文内容（Markdown 纯文本，单次最多 3 个链接）。适合在 web_search 摘要不足时跟进打开某条商品评测、什么值得买爆料页或官方规格页，或读取用户直接贴出的公开商品/文章链接。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "urls": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 3,
+                        "items": {"type": "string"},
+                        "description": "要读取的公开网页 http/https URL 列表（最多 3 个）",
+                    },
+                    "max_characters": {
+                        "type": "integer",
+                        "minimum": 500,
+                        "maximum": 15000,
+                        "default": 8000,
+                        "description": "每个网页最多提取的字符数（默认 8000）",
+                    },
+                    "offset": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "default": 0,
+                        "description": "可选：从第几个字符开始继续读取（分页用，默认 0）",
+                    },
+                },
+                "required": ["urls"],
+            },
+        },
+    },
 ]
+
+WEB_TOOL_NAMES = frozenset({"web_search", "web_fetch"})
+
+
+def active_tool_schemas() -> list[dict[str, Any]]:
+    """按 .env 配置返回当前启用的 Tool Schema 列表。"""
+    web_cfg = agent_crypto.load_web_search_settings()
+    if web_cfg["enabled"]:
+        return TOOL_SCHEMAS
+    return [t for t in TOOL_SCHEMAS if t["function"]["name"] not in WEB_TOOL_NAMES]
 
 
 def _owned_ledger(c, user_id: str, ledger_id: str) -> dict[str, Any]:
@@ -1682,6 +1753,25 @@ def dispatch_tool(
             with db.transaction(db_path) as c:
                 res = _execute_action_payload(c, user_id, action_type, payload)
             return {"status": "executed", **res}, res.get("cards", []), True
+
+        if name == "web_search":
+            res = agent_web.search_web(
+                query=str(args.get("query") or ""),
+                objective=str(args.get("objective") or ""),
+                num_results=args.get("num_results", 5),
+            )
+            return res, [], False
+
+        if name == "web_fetch":
+            raw_urls = args.get("urls")
+            if isinstance(raw_urls, str):
+                raw_urls = [raw_urls]
+            res = agent_web.fetch_webpage(
+                urls=raw_urls if isinstance(raw_urls, list) else [],
+                max_characters=args.get("max_characters", 8000),
+                offset=args.get("offset", 0),
+            )
+            return res, [], False
 
         return {"error": f"未知工具：{name}"}, [], False
     except DomainError as exc:

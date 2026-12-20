@@ -76,6 +76,7 @@ def router(path: str, authorize):
 
     def _public_config(row: dict | None) -> dict:
         env_cfg = agent_crypto.load_server_llm_defaults()
+        web_cfg = agent_crypto.load_web_search_settings()
         default_model = str(env_cfg["model"] or "")
         custom_model = str(row["model"] or "").strip() if row else ""
         effective_model = custom_model or default_model
@@ -97,6 +98,11 @@ def router(path: str, authorize):
             else agent_runtime.CONTEXT_LIMIT_TOKENS,
             "allow_local_llm": agent_crypto.allow_local_llm(),
             "proxy_default": agent_crypto.resolve_proxy_url(True),
+            "web_search_enabled": bool(web_cfg["enabled"]),
+            "web_search_provider": str(web_cfg["provider"]),
+            "web_search_has_key": bool(web_cfg["has_key"]),
+            "web_search_key_hint": str(web_cfg["key_hint"] or ""),
+            "web_search_error": str(web_cfg["error"] or ""),
             "updated_at": row["updated_at"] if row else None,
         }
 

@@ -624,4 +624,62 @@ describe('Agent Markdown 与交互卡片', () => {
     expect(wrapper.find('.shortcut-secret-box').exists()).toBe(false)
     vi.unstubAllGlobals()
   })
+
+  it('MarkdownBlocks 安全渲染 https 链接并拦截危险协议，设置弹窗展示联网查商品状态', async () => {
+    const mdWrapper = mount(MarkdownBlocks, {
+      props: {
+        content: [
+          '参考价见 [什么值得买好价](https://www.smzdm.com/p/187650728/)。',
+          '拦截危险链接：[点我](javascript:alert(1)) 与 [数据](data:text/html,hi)。',
+        ].join('\n'),
+      },
+    })
+    const links = mdWrapper.findAll('a.agent-md-link')
+    expect(links).toHaveLength(1)
+    expect(links[0].attributes('href')).toBe('https://www.smzdm.com/p/187650728/')
+    expect(links[0].attributes('target')).toBe('_blank')
+    expect(links[0].attributes('rel')).toBe('noopener noreferrer')
+    expect(mdWrapper.text()).toContain('javascript:alert(1)')
+
+    resetAgentState()
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        return new Response(
+          JSON.stringify({
+            configured: true,
+            env_ready: true,
+            config_error: '',
+            base_url: 'https://api.deepseek.com/v1',
+            api_format: 'openai',
+            model: 'deepseek-chat',
+            default_model: 'deepseek-chat',
+            has_key: true,
+            key_hint: 'sk-••••1234',
+            use_proxy: false,
+            write_mode: 'smart',
+            context_limit: 200000,
+            allow_local_llm: false,
+            proxy_default: 'http://127.0.0.1:7897',
+            web_search_enabled: true,
+            web_search_provider: 'Exa MCP',
+            web_search_has_key: false,
+            web_search_key_hint: '',
+            web_search_error: '',
+            updated_at: null,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }),
+    )
+
+    agent.settingsOpen = true
+    agent.settingsTab = 'provider'
+    const modalWrapper = mount(AgentSettingsModal, {
+      global: { stubs: { Teleport: true } },
+    })
+    await vi.waitFor(() => expect(modalWrapper.text()).toContain('联网查商品'))
+    expect(modalWrapper.text()).toContain('已启用 · Exa MCP（免 Key）')
+    vi.unstubAllGlobals()
+  })
 })

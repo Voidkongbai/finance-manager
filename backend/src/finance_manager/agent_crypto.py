@@ -15,6 +15,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from .models import DomainError
 
 DEFAULT_PROXY_URL = "http://127.0.0.1:7897"
+DEFAULT_EXA_MCP_URL = "https://mcp.exa.ai/mcp"
 LOCAL_HOSTNAMES = {"localhost", "localhost.localdomain", "ip6-localhost", "ip6-loopback"}
 BLOCKED_HOST_SUFFIXES = (".local", ".localhost", ".internal", ".home.arpa")
 _VALID_API_FORMATS = {"auto", "openai", "anthropic"}
@@ -242,6 +243,88 @@ def load_server_llm_defaults() -> dict[str, object]:
         "use_proxy": use_proxy,
         "error": url_error,
     }
+
+
+def load_web_search_settings() -> dict[str, object]:
+    """从进程环境变量或本地 .env 读取联网搜索配置（默认启用 Exa 免 Key MCP）。"""
+    env_map = _load_env_map()
+    raw_enabled = _read_setting("WEB_SEARCH_ENABLED", env_map)
+    enabled = True if raw_enabled == "" else _as_bool(raw_enabled)
+
+    api_key = _read_setting("EXA_API_KEY", env_map)
+    raw_url = _read_setting("WEB_SEARCH_MCP_URL", env_map) or DEFAULT_EXA_MCP_URL
+
+    raw_proxy = _read_setting("WEB_SEARCH_USE_PROXY", env_map).lower()
+    if raw_proxy in ("1", "true", "yes", "on", "proxy"):
+        proxy_mode = "proxy"
+    elif raw_proxy in ("0", "false", "no", "off", "direct"):
+        proxy_mode = "direct"
+    else:
+        proxy_mode = "auto"
+
+    explicit_proxy = ""
+    for env_name in ("AGENT_PROXY_URL", "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"):
+        val = _read_setting(env_name, env_map)
+        if val:
+            explicit_proxy = val
+            break
+    llm_use_proxy = _as_bool(_read_setting("LLM_USE_PROXY", env_map))
+    prefer_proxy = bool(explicit_proxy or llm_use_proxy)
+    proxy_url = explicit_proxy or DEFAULT_PROXY_URL
+
+    normalized_url = DEFAULT_EXA_MCP_URL
+    url_error = ""
+    try:
+        normalized_url, _ = validate_provider_url(
+            raw_url,
+            use_proxy=(proxy_mode != "direct"),
+            resolve_dns=False,
+        )
+    except DomainError as exc:
+        normalized_url = ""
+        url_error = exc.message
+
+    return {
+        "enabled": bool(enabled and not url_error),
+        "configured_enabled": enabled,
+        "provider": "Exa MCP",
+        "mcp_url": normalized_url,
+        "api_key": api_key,
+        "has_key": bool(api_key),
+        "key_hint": mask_key(api_key) if api_key else "",
+        "proxy_mode": proxy_mode,
+        "prefer_proxy": prefer_proxy,
+        "proxy_url": proxy_url,
+        "error": url_error,
+    }
+
+
+def validate_public_web_url(url: str) -> str:
+    """校验可供联网抓取工具访问的公开网页 URL，严格拦截本机、内网与云元数据地址。"""
+    raw = (url or "").strip()
+    if not raw or len(raw) > 2048:
+        raise DomainError("网页 URL 不能为空且长度不可超过 2048 字符")
+    parsed = urlsplit(raw)
+    scheme = parsed.scheme.lower()
+    if scheme not in ("https", "http"):
+        raise DomainError("网页 URL 仅支持 http:// 或 https:// 协议")
+    if not parsed.hostname or parsed.username or parsed.password:
+        raise DomainError("网页 URL 格式无效，不可包含凭据")
+    host = parsed.hostname.lower().strip("[]")
+    if host in LOCAL_HOSTNAMES or host.endswith(BLOCKED_HOST_SUFFIXES):
+        raise DomainError("不允许抓取本机或内网域名")
+    try:
+        if _ip_is_blocked(host):
+            raise DomainError("不允许抓取内网、回环或云元数据 IP 地址")
+    except ValueError:
+        pass
+    port = parsed.port
+    default_port = 443 if scheme == "https" else 80
+    host_display = f"[{host}]" if ":" in host else host
+    authority = host_display + (f":{port}" if port and port != default_port else "")
+    path = parsed.path or ""
+    query = f"?{parsed.query}" if parsed.query else ""
+    return f"{scheme}://{authority}{path}{query}"
 
 
 def origin_of_url(url: str) -> str:
