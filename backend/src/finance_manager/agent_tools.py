@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from calendar import monthrange
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 import json
 import re
@@ -209,7 +209,7 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
                             "properties": {
                                 "kind": {"type": "string", "enum": ["income", "expense", "transfer", "repayment", "refund"]},
                                 "date": {"type": "string", "description": "记账日期 YYYY-MM-DD"},
-                                "occurred_time": {"type": ["string", "null"], "description": "交易时间 HH:MM（24小时制，精确到分钟，选填；若截图或描述包含时分秒则截断为 HH:MM）"},
+                                "occurred_time": {"type": ["string", "null"], "description": "交易时间 HH:MM（24小时制精确到分钟）。凡是记录当日流水或描述/截图含时间时均须填写；未指明具体时刻的当日流水直接取最新 <runtime_context> 中的当前 HH:MM；若含秒则截断为 HH:MM"},
                                 "amount": {"type": "string", "description": "正数金额字符串，最多两位小数，如 33.56"},
                                 "source_account_id": {"type": ["string", "null"], "description": "支出/转账/还款/收入退回的流出账户 ID"},
                                 "destination_account_id": {"type": ["string", "null"], "description": "收入/转账/还款/支出退款的流入账户 ID"},
@@ -624,6 +624,22 @@ def _should_confirm(write_mode: str, *, is_single_record: bool = False) -> bool:
     return not is_single_record
 
 
+def _now_hhmm() -> str:
+    return datetime.now(assets.SHANGHAI).strftime("%H:%M")
+
+
+def _normalize_occurred_time(raw: Any, date_str: str) -> str | None:
+    text = str(raw or "").strip()
+    if text:
+        match = re.search(r"\b([01]?[0-9]|2[0-3]):([0-5][0-9])", text)
+        if match:
+            return f"{int(match.group(1)):02d}:{match.group(2)}"
+        return text
+    if date_str == assets.today():
+        return _now_hhmm()
+    return None
+
+
 def _build_tx_model(raw: dict[str, Any]) -> TransactionIn:
     amount_str = _normalize_money_str(raw.get("amount"))
     date_str = str(raw.get("date") or assets.today()).strip()
@@ -634,7 +650,7 @@ def _build_tx_model(raw: dict[str, Any]) -> TransactionIn:
         "external_key": raw.get("external_key") or f"agent-{uuid4().hex[:16]}",
         "kind": raw.get("kind"),
         "date": date_str,
-        "occurred_time": raw.get("occurred_time") or None,
+        "occurred_time": _normalize_occurred_time(raw.get("occurred_time"), date_str),
         "amount": amount_str,
         "source_account_id": raw.get("source_account_id") or None,
         "destination_account_id": raw.get("destination_account_id") or None,
@@ -1394,6 +1410,7 @@ def dispatch_tool(
                 tx_payload = _build_tx_model({
                     "kind": kind,
                     "date": day,
+                    "occurred_time": _now_hhmm() if day == assets.today() else None,
                     "amount": amount_str,
                     "source_account_id": resolved["id"] if kind == "expense" else None,
                     "destination_account_id": resolved["id"] if kind == "income" else None,

@@ -244,7 +244,12 @@ def _to_anthropic_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any
                     "input": args if isinstance(args, dict) else {},
                 })
             if blocks:
-                result.append({"role": "assistant", "content": blocks})
+                if not result:
+                    result.append({"role": "user", "content": [{"type": "text", "text": "（系统同步了快捷指令记录，请知悉）"}]})
+                if result[-1]["role"] == "assistant":
+                    result[-1]["content"].extend(blocks)
+                else:
+                    result.append({"role": "assistant", "content": blocks})
         elif role == "tool":
             block = {
                 "type": "tool_result",

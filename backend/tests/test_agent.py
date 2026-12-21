@@ -1077,3 +1077,104 @@ def test_web_search_and_fetch_tools_ssrf_and_env_toggle(tmp_path, monkeypatch):
         assert "web_search" not in off_names and "web_fetch" not in off_names
         disabled_res, _, _ = agent_tools.dispatch_tool(path, uid, "smart", "web_search", {"query": "测试"})
         assert "关闭" in disabled_res["error"]
+
+
+def test_agent_auto_fills_minute_time_for_today_and_reconcile(tmp_path):
+    import re
+    from finance_manager import assets
+
+    path, client = _make_client(tmp_path, "minute_time.sqlite3")
+    with client:
+        u1 = _seed_user_ledger(path, client, "time_owner")
+        lid = u1["ledger"]["id"]
+        acc_id = u1["account"]["id"]
+        cat_id = u1["exp_cat"]["id"]
+        today = assets.today()
+
+        # 1. 记录今日流水未传 occurred_time -> 自动精确到当前北京时间分钟 HH:MM
+        r_today, cards_today, _ = agent_tools.dispatch_tool(
+            path,
+            u1["user_id"],
+            "smart",
+            "record_transactions",
+            {
+                "ledger_id": lid,
+                "items": [
+                    {
+                        "kind": "expense",
+                        "date": today,
+                        "amount": "9.90",
+                        "source_account_id": acc_id,
+                        "category_id": cat_id,
+                        "memo": "咖啡",
+                    }
+                ],
+            },
+        )
+        assert r_today["status"] == "executed"
+        t_val = r_today["transactions"][0]["occurred_time"]
+        assert t_val and re.fullmatch(r"\d{2}:\d{2}", t_val)
+        assert cards_today[0]["occurred_time"] == t_val
+
+        # 2. 传入 H:MM:SS 自动截断并补零为 HH:MM
+        r_sec, _, _ = agent_tools.dispatch_tool(
+            path,
+            u1["user_id"],
+            "smart",
+            "record_transactions",
+            {
+                "ledger_id": lid,
+                "items": [
+                    {
+                        "kind": "expense",
+                        "date": "2026-12-10",
+                        "occurred_time": "9:05:44",
+                        "amount": "5.00",
+                        "source_account_id": acc_id,
+                        "category_id": cat_id,
+                        "memo": "早餐",
+                    }
+                ],
+            },
+        )
+        assert r_sec["transactions"][0]["occurred_time"] == "09:05"
+
+        # 3. 补记历史日期且未提供具体时刻 -> 不臆造当前时间
+        r_hist, _, _ = agent_tools.dispatch_tool(
+            path,
+            u1["user_id"],
+            "smart",
+            "record_transactions",
+            {
+                "ledger_id": lid,
+                "items": [
+                    {
+                        "kind": "expense",
+                        "date": "2026-12-01",
+                        "amount": "20.00",
+                        "source_account_id": acc_id,
+                        "category_id": cat_id,
+                        "memo": "补记旧账",
+                    }
+                ],
+            },
+        )
+        assert r_hist["transactions"][0]["occurred_time"] is None
+
+        # 4. 当日对账补差 -> 同样自动精确到分钟 HH:MM
+        r_rec, cards_rec, _ = agent_tools.dispatch_tool(
+            path,
+            u1["user_id"],
+            "auto_all",
+            "reconcile_account_balance",
+            {
+                "ledger_id": lid,
+                "account_id": acc_id,
+                "actual_balance": "100.00",
+                "scope": "global",
+            },
+        )
+        assert r_rec["status"] == "executed"
+        rec_time = r_rec["transaction"]["occurred_time"]
+        assert rec_time and re.fullmatch(r"\d{2}:\d{2}", rec_time)
+        assert cards_rec[0]["occurred_time"] == rec_time

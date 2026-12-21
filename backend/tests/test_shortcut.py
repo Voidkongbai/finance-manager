@@ -197,13 +197,17 @@ def test_shortcut_bookkeep_direct_dedupe_undo_and_pending_confirm(tmp_path, monk
         assert llm_calls[0]["model"] == "gpt-4o-mini"
         tx_id = b1["transactions"][0]["transaction_id"]
 
-        # 流水已落库 + 审计日志含 actor_user_id + AI 聊天记录保持干净
+        # 流水已落库 + 审计日志含 actor_user_id + AI 助手界面同步展示已入账卡片
         txs = client.get(f"/api/ledgers/{lid}/transactions").json()["items"]
         assert len(txs) == 1 and txs[0]["id"] == tx_id
         with db.reading(path) as c:
             aud = c.execute("SELECT actor_user_id FROM audit_events WHERE entity_id=?", (tx_id,)).fetchone()
             assert aud["actor_user_id"] == data["user_id"]
-        assert client.get("/api/agent/session").json()["messages"] == []
+        sess_msgs = client.get("/api/agent/session").json()["messages"]
+        assert len(sess_msgs) == 1
+        assert sess_msgs[0]["cards"][0]["type"] == "transaction_recorded"
+        assert sess_msgs[0]["cards"][0]["transaction_id"] == tx_id
+        assert sess_msgs[0]["cards"][0]["status"] == "active"
 
         # 2. 5 分钟内重复上传同一张截图 -> 自动跳过，不再次调用 LLM，也不重复记账
         r_dup = anon.post(
@@ -216,11 +220,13 @@ def test_shortcut_bookkeep_direct_dedupe_undo_and_pending_confirm(tmp_path, monk
         assert len(llm_calls) == 1
         assert len(client.get(f"/api/ledgers/{lid}/transactions").json()["items"]) == 1
 
-        # 3. 10 分钟内通过快捷指令撤销该笔流水
+        # 3. 10 分钟内通过快捷指令撤销该笔流水，AI 助手界面的卡片状态同步变为 void
         r_undo = anon.post("/api/shortcut/undo", json={"transaction_id": tx_id}, headers=bh)
         assert r_undo.status_code == 200, r_undo.text
         assert r_undo.json()["status"] == "voided"
         assert len(client.get(f"/api/ledgers/{lid}/transactions").json()["items"]) == 0
+        sess_after_undo = client.get("/api/agent/session").json()["messages"]
+        assert sess_after_undo[0]["cards"][0]["status"] == "void"
 
         # 4. 多笔账单截图 -> 自动生成待确认卡片并推送到网页 AI 助手会话，待用户确认后落库
         next_reply["json"] = {
@@ -263,8 +269,15 @@ def test_shortcut_bookkeep_direct_dedupe_undo_and_pending_confirm(tmp_path, monk
 
         # 网页 AI 助手会话中已出现待确认卡片，点击确认后 2 笔全部入账
         sess = client.get("/api/agent/session").json()
-        assert len(sess["messages"]) == 1
-        assert sess["messages"][0]["cards"][0]["action_id"] == action_id
+        assert len(sess["messages"]) == 2
+        assert sess["messages"][-1]["cards"][0]["action_id"] == action_id
+        # 连续 assistant 记录在 Anthropic 协议下自动规整为以 user 开头且不出现连续 assistant
+        anth_msgs = agent_llm._to_anthropic_messages([
+            {"role": "assistant", "content": "快捷指令已记账 1"},
+            {"role": "assistant", "content": "快捷指令已记账 2"},
+            {"role": "user", "content": "帮我看下今天花了多少"},
+        ])
+        assert [m["role"] for m in anth_msgs] == ["user", "assistant", "user"]
         conf = client.post(f"/api/agent/actions/{action_id}/confirm", headers=h)
         assert conf.status_code == 200
         assert len(client.get(f"/api/ledgers/{lid}/transactions").json()["items"]) == 2
@@ -488,5 +501,247 @@ def test_minute_level_occurred_time_distinguishes_same_day_same_amount(tmp_path,
         # 4. 流水列表按 newest 排序时 18:20 排在 09:15 前面
         listed = client.get(f"/api/ledgers/{lid}/transactions?sort=newest").json()["items"]
         assert [it["occurred_time"] for it in listed] == ["18:20", "09:15"]
+
+
+def test_shortcut_reads_skills_and_reconciles_balances_scheme_a(tmp_path, monkeypatch):
+    monkeypatch.setenv("LLM_BASE_URL", "https://api.openai.com/v1")
+    monkeypatch.setenv("LLM_API_KEY", "sk-shortcut-reconcile-1234")
+    monkeypatch.setenv("LLM_MODEL", "gpt-4o-mini")
+    path, client = _setup(tmp_path, "shortcut_reconcile.sqlite3")
+
+    with client:
+        data = _seed(path, client, "reconcile_owner")
+        h = data["headers"]
+        lid = data["ledger"]["id"]
+        lqt_id = data["account"]["id"]  # 零钱通，开户余额 500.00
+
+        # 补充收入分类、余额宝、招行储蓄卡与花呗信用卡
+        inc_cat = client.post(
+            f"/api/ledgers/{lid}/categories",
+            json={"external_key": "adj_in", "name": "补差收入", "kind": "income", "icon": "tag"},
+            headers=h,
+        ).json()["item"]
+        assert inc_cat["id"]
+        yeb = client.post(
+            f"/api/ledgers/{lid}/accounts",
+            json={"external_key": "yeb", "name": "余额宝", "type": "bank", "opening_balance": "1000.00"},
+            headers=h,
+        ).json()["item"]
+        cmb = client.post(
+            f"/api/ledgers/{lid}/accounts",
+            json={"external_key": "cmb", "name": "招行储蓄卡", "type": "bank", "opening_balance": "2000.00"},
+            headers=h,
+        ).json()["item"]
+        huabei = client.post(
+            f"/api/ledgers/{lid}/accounts",
+            json={"external_key": "hb", "name": "花呗", "type": "credit", "opening_balance": "-100.00"},
+            headers=h,
+        ).json()["item"]
+
+        # 新建一个启用自定义 Skill 和一个禁用自定义 Skill
+        sk1 = client.post(
+            "/api/agent/skills",
+            json={
+                "name": "wallet-alias",
+                "description": "个人钱包映射习惯",
+                "instructions": "截图看到招行尾号6688一律对应招行储蓄卡。",
+                "enabled": True,
+            },
+            headers=h,
+        )
+        assert sk1.status_code == 201, sk1.text
+        sk2 = client.post(
+            "/api/agent/skills",
+            json={
+                "name": "disabled-rule",
+                "description": "已停用规则",
+                "instructions": "THIS_DISABLED_RULE_MUST_NOT_APPEAR",
+                "enabled": False,
+            },
+            headers=h,
+        )
+        assert sk2.status_code == 201, sk2.text
+
+        tok = client.post(
+            "/api/auth/shortcut-tokens",
+            json={"name": "iPhone 对账", "default_ledger_id": lid},
+            headers=h,
+        ).json()["token"]
+        anon = TestClient(client.app, base_url="http://127.0.0.1:8000")
+        bh = {"Authorization": f"Bearer {tok}"}
+
+        prompts_seen: list[dict[str, str]] = []
+        next_reply = {"json": {}}
+
+        async def fake_complete(**kwargs):
+            prompts_seen.append({
+                "system_prompt": kwargs["system_prompt"],
+                "user_text": kwargs["messages"][0]["content"],
+            })
+            return {"text": json.dumps(next_reply["json"], ensure_ascii=False), "usage": {"total_tokens": 500}}
+
+        monkeypatch.setattr(agent_llm, "complete_text", fake_complete)
+
+        # 生成多张不同 SHA-256 的合法 PNG 避开 5 分钟同图去重
+        def _png_variant(tag: bytes) -> bytes:
+            return PNG_1X1 + tag
+
+        # 1. 一图多账户且差额均 <= 500 -> 自动直落对齐，并验证同时注入了对账 Skill 与启用的自定义 Skill
+        next_reply["json"] = {
+            "intent": "reconcile",
+            "is_bill": True,
+            "confidence": "high",
+            "reason": "",
+            "ledger_id": lid,
+            "items": [],
+            "reconciliations": [
+                {"account_id": lqt_id, "actual_balance": "512.50", "scope": "global", "memo": "微信钱包对齐"},
+                {"account_id": yeb["id"], "actual_balance": "980.00", "scope": "global", "memo": "余额宝对齐"},
+            ],
+        }
+        r1 = anon.post(
+            "/api/shortcut/bookkeep",
+            files={"image": ("wallet.png", _png_variant(b"v1"), "image/png")},
+            headers=bh,
+        )
+        assert r1.status_code == 200, r1.text
+        b1 = r1.json()
+        assert b1["ok"] is True
+        assert b1["status"] == "reconciled"
+        assert b1["intent"] == "reconcile"
+        assert len(b1["transactions"]) == 2
+        assert "已对齐 2 个账户余额" in b1["summary"]
+
+        # 确认注入了 image-bookkeeping、balance-reconciliation 和启用的自定义 Skill，且不含禁用 Skill
+        sp = prompts_seen[0]["system_prompt"]
+        assert "微信钱包" in sp
+        assert "招行尾号6688" in sp
+        assert "THIS_DISABLED_RULE_MUST_NOT_APPEAR" not in sp
+        assert "500.00" in prompts_seen[0]["user_text"]
+
+        # 确认余额已精确对齐，且网页 AI 助手会话同步展示 2 张补差已入账卡片
+        bals = {
+            it["name"]: it["balance"]
+            for it in client.get("/api/balances").json()["groups"][0]["items"]
+        }
+        assert bals["零钱通"] == "512.50"
+        assert bals["余额宝"] == "980.00"
+        rec_msgs = client.get("/api/agent/session").json()["messages"]
+        assert len(rec_msgs) == 1
+        assert len(rec_msgs[0]["cards"]) == 2
+        assert all(c["type"] == "transaction_recorded" for c in rec_msgs[0]["cards"])
+
+        # 2. 账面与实际完全一致 -> 返回已核对一致，不产生新流水
+        next_reply["json"] = {
+            "intent": "reconcile",
+            "is_bill": True,
+            "confidence": "high",
+            "reason": "",
+            "ledger_id": lid,
+            "items": [],
+            "reconciliations": [
+                {"account_id": lqt_id, "actual_balance": "512.50", "scope": "global"},
+            ],
+        }
+        r2 = anon.post(
+            "/api/shortcut/bookkeep",
+            files={"image": ("same.png", _png_variant(b"v2"), "image/png")},
+            headers=bh,
+        )
+        assert r2.status_code == 200
+        b2 = r2.json()
+        assert b2["status"] == "reconciled"
+        assert "已核对一致" in b2["summary"]
+        assert b2["transactions"] == []
+
+        # 3. 单账户小额补差直落后，支持 10 分钟内 /api/shortcut/undo 撤销
+        next_reply["json"] = {
+            "intent": "reconcile",
+            "is_bill": True,
+            "confidence": "high",
+            "reason": "",
+            "ledger_id": lid,
+            "items": [],
+            "reconciliations": [
+                {"account_id": lqt_id, "actual_balance": "520.00", "scope": "global"},
+            ],
+        }
+        r3 = anon.post(
+            "/api/shortcut/bookkeep",
+            files={"image": ("small.png", _png_variant(b"v3"), "image/png")},
+            headers=bh,
+        )
+        assert r3.status_code == 200
+        b3 = r3.json()
+        assert b3["status"] == "reconciled"
+        assert "补收入 ¥7.50" in b3["summary"]
+        adj_tx_id = b3["transactions"][0]["transaction_id"]
+        undo_res = anon.post("/api/shortcut/undo", json={"transaction_id": adj_tx_id}, headers=bh)
+        assert undo_res.status_code == 200, undo_res.text
+        assert undo_res.json()["status"] == "voided"
+
+        # 4. 方案 A 大额保护（差额 +800.00 > 500.00）-> 生成待确认卡片推送至网页 AI 助手，确认后才落库
+        next_reply["json"] = {
+            "intent": "reconcile",
+            "is_bill": True,
+            "confidence": "high",
+            "reason": "",
+            "ledger_id": lid,
+            "items": [],
+            "reconciliations": [
+                {"account_id": cmb["id"], "actual_balance": "2800.00", "scope": "global"},
+            ],
+        }
+        r4 = anon.post(
+            "/api/shortcut/bookkeep",
+            files={"image": ("big_bank.png", _png_variant(b"v4"), "image/png")},
+            headers=bh,
+        )
+        assert r4.status_code == 200, r4.text
+        b4 = r4.json()
+        assert b4["status"] == "need_confirm"
+        assert b4["action_id"]
+        assert "500.00" in b4["detail"]
+
+        # 确认前招行余额仍是 2000.00，AI 助手会话末尾出现该待确认卡片
+        bals_before = {
+            it["name"]: it["balance"]
+            for it in client.get("/api/balances").json()["groups"][0]["items"]
+        }
+        assert bals_before["招行储蓄卡"] == "2000.00"
+        msgs = client.get("/api/agent/session").json()["messages"]
+        assert msgs[-1]["cards"][0]["action_id"] == b4["action_id"]
+
+        # 在网页端确认后余额对齐为 2800.00
+        conf = client.post(f"/api/agent/actions/{b4['action_id']}/confirm", headers=h)
+        assert conf.status_code == 200, conf.text
+        bals_after = {
+            it["name"]: it["balance"]
+            for it in client.get("/api/balances").json()["groups"][0]["items"]
+        }
+        assert bals_after["招行储蓄卡"] == "2800.00"
+
+        # 5. 信用卡正余额防呆（花呗账面 -100.00，被误识别为 +200.00，哪怕差额 <= 500 也强制转待确认）
+        next_reply["json"] = {
+            "intent": "reconcile",
+            "is_bill": True,
+            "confidence": "high",
+            "reason": "",
+            "ledger_id": lid,
+            "items": [],
+            "reconciliations": [
+                {"account_id": huabei["id"], "actual_balance": "200.00", "scope": "global"},
+            ],
+        }
+        r5 = anon.post(
+            "/api/shortcut/bookkeep",
+            files={"image": ("huabei_pos.png", _png_variant(b"v5"), "image/png")},
+            headers=bh,
+        )
+        assert r5.status_code == 200, r5.text
+        b5 = r5.json()
+        assert b5["status"] == "need_confirm"
+        assert "正余额" in b5["detail"]
+
 
 
