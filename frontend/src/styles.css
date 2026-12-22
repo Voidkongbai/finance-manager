@@ -3039,6 +3039,13 @@ meter[data-color='expense']::-moz-meter-bar {
   font-weight: 560;
   flex: none;
 }
+.agent-messages-wrap {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
 .agent-messages {
   flex: 1 1 auto;
   min-height: 0;
@@ -3048,6 +3055,29 @@ meter[data-color='expense']::-moz-meter-bar {
   flex-direction: column;
   gap: 14px;
   background: #fafbfd;
+}
+.agent-scroll-bottom-btn {
+  position: absolute;
+  right: 18px;
+  bottom: 14px;
+  z-index: 2;
+  width: 36px;
+  height: 36px;
+  min-height: 36px;
+  padding: 0;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 92%);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1px solid var(--control-line);
+  color: var(--ink-soft);
+  box-shadow: var(--shadow-sm);
+}
+.agent-scroll-bottom-btn:enabled:hover {
+  background: var(--brand-tint);
+  border-color: var(--brand-line);
+  color: var(--brand);
+  box-shadow: var(--shadow-sm);
 }
 .agent-center-hint {
   margin: auto;
@@ -4301,6 +4331,13 @@ label.agent-checkbox input[type='checkbox'] {
   }
   .agent-messages {
     padding: 10px 12px;
+  }
+  .agent-scroll-bottom-btn {
+    right: 12px;
+    bottom: 12px;
+    width: 38px;
+    height: 38px;
+    min-height: 38px;
   }
   .agent-composer {
     padding: 8px 10px 10px;

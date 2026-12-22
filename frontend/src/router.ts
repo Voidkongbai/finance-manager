@@ -1,6 +1,24 @@
 import { createRouter, createWebHashHistory } from 'vue-router'
 import { auth, ensureSession } from './composables/auth'
 import { ledger } from './composables/ledger'
+
+const loadCalendarView = () => import('./views/CalendarView.vue')
+const loadRecordView = () => import('./views/RecordView.vue')
+const loadOverviewView = () => import('./views/OverviewView.vue')
+const loadTransactionsView = () => import('./views/TransactionsView.vue')
+
+let prefetchedCommon = false
+export function prefetchCommonViews() {
+  if (prefetchedCommon || !import.meta.env.PROD) return
+  prefetchedCommon = true
+  void Promise.allSettled([
+    loadCalendarView(),
+    loadRecordView(),
+    loadOverviewView(),
+    loadTransactionsView(),
+  ])
+}
+
 export const router = createRouter({
   history: createWebHashHistory(),
   scrollBehavior(to, from) {
@@ -15,17 +33,17 @@ export const router = createRouter({
     },
     {
       path: '/statistics',
-      component: () => import('./views/OverviewView.vue'),
+      component: loadOverviewView,
       meta: { title: '收支统计' },
     },
     {
       path: '/calendar',
-      component: () => import('./views/CalendarView.vue'),
+      component: loadCalendarView,
       meta: { title: '记账日历' },
     },
     {
       path: '/record',
-      component: () => import('./views/RecordView.vue'),
+      component: loadRecordView,
       meta: { title: '记一笔' },
     },
     {
@@ -41,7 +59,7 @@ export const router = createRouter({
     { path: '/more', component: () => import('./views/MoreView.vue'), meta: { title: '我的' } },
     {
       path: '/transactions',
-      component: () => import('./views/TransactionsView.vue'),
+      component: loadTransactionsView,
       meta: { title: '流水账单' },
     },
     {

@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { auth, logout } from './composables/auth'
 import { agent } from './composables/agent'
 import { currentBook, ensureStats, ledger, loadBooks, selectBook } from './composables/ledger'
+import { prefetchCommonViews } from './router'
 import { readable, request } from './api/client'
 import { applyAppUpdate, dismissAppUpdate, swUpdateAvailable } from './utils/sw'
 import type { Ledger } from './types'
@@ -78,6 +79,12 @@ watch(
     if (!id) {
       if (auth.ready) await router.replace('/login')
       return
+    }
+    if (typeof window !== 'undefined') {
+      const idle = (window as Window & { requestIdleCallback?: (cb: () => void) => number })
+        .requestIdleCallback
+      if (typeof idle === 'function') idle(() => prefetchCommonViews())
+      else setTimeout(() => prefetchCommonViews(), 900)
     }
     if (ledger.hydrated || auth.syncing) return
     try {

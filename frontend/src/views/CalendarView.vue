@@ -1,15 +1,25 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { bookRequest, currentBook, ledger } from '../composables/ledger'
+import { auth } from '../composables/auth'
+import {
+  fetchCalendarMonth,
+  markCalendarCacheStale,
+  peekCalendarMonthMemory,
+  prefetchCalendarMonth,
+  readCalendarMonthLocal,
+  shiftMonthKey,
+} from '../composables/calendar-cache'
+import { currentBook, ledger, scope } from '../composables/ledger'
 import { readable } from '../api/client'
 import { calendarAmount, cents, dateKey, decimal, money, validDateKey } from '../utils/finance'
-import type { Page, Transaction } from '../types'
+import type { Transaction } from '../types'
 import AlertMessage from '../components/AlertMessage.vue'
 import EntryList from '../components/EntryList.vue'
 
 const route = useRoute()
 const today = dateKey()
+const todayMonth = today.slice(0, 7)
 const initialDate = validDateKey(route.query.date) ? route.query.date : today
 const month = ref(initialDate.slice(0, 7))
 const selected = ref(initialDate)
@@ -18,6 +28,7 @@ const loading = ref(false)
 const error = ref('')
 const showAmounts = ref(true)
 let requestVersion = 0
+let prefetchTimer: ReturnType<typeof setTimeout> | undefined
 
 const bounds = computed(() => {
   const first = new Date(month.value + '-01T12:00:00')
@@ -86,46 +97,79 @@ watch(
   },
 )
 
-async function load() {
+function schedulePrefetch(targetMonth: string, currentScope = scope()) {
+  clearTimeout(prefetchTimer)
+  prefetchTimer = setTimeout(() => {
+    const uid = auth.user?.id || ''
+    prefetchCalendarMonth(uid, shiftMonthKey(targetMonth, -1), currentScope)
+    if (targetMonth < todayMonth) {
+      prefetchCalendarMonth(uid, shiftMonthKey(targetMonth, 1), currentScope)
+    }
+  }, 120)
+}
+
+async function load(force = false) {
   const mine = ++requestVersion
+  const targetMonth = month.value
+  const currentScope = scope()
+  const uid = auth.user?.id || ''
   error.value = ''
-  loading.value = true
-  const start = dateKey(bounds.value.first)
-  const end = dateKey(bounds.value.last)
-  try {
-    const entries: Transaction[] = []
-    let offset = 0
-    do {
-      const data = await bookRequest<Page<Transaction>>(
-        '/transactions?' +
-          new URLSearchParams({
-            start_date: start,
-            end_date: end,
-            status: 'active',
-            limit: '200',
-            offset: String(offset),
-          }),
-      )
+  clearTimeout(prefetchTimer)
+
+  let usedCache = false
+  if (!force) {
+    const mem = peekCalendarMonthMemory(uid, currentScope.id, targetMonth)
+    if (mem) {
+      rows.value = mem.items
+      usedCache = true
+      if (mem.fresh) {
+        loading.value = false
+        schedulePrefetch(targetMonth, currentScope)
+        return
+      }
+    } else if (uid) {
+      const localItems = await readCalendarMonthLocal(uid, currentScope.id, targetMonth)
       if (mine !== requestVersion) return
-      entries.push(...data.items)
-      offset += data.items.length
-      if (!data.items.length || offset >= data.total) break
-    } while (true)
+      if (localItems) {
+        rows.value = localItems
+        usedCache = true
+      }
+    }
+  }
+
+  if (!usedCache) {
+    rows.value = []
+    loading.value = true
+  }
+
+  try {
+    const entries = await fetchCalendarMonth(uid, targetMonth, currentScope, force)
+    if (mine !== requestVersion) return
     rows.value = entries
+    schedulePrefetch(targetMonth, currentScope)
   } catch (e) {
-    if (mine === requestVersion) error.value = readable(e)
+    if (mine === requestVersion && !usedCache) error.value = readable(e)
   } finally {
     if (mine === requestVersion) loading.value = false
   }
 }
+
+function reloadCurrentMonth() {
+  markCalendarCacheStale(ledger.id)
+  void load(true)
+}
+
 watch(
   month,
   () => {
-    rows.value = []
-    load()
+    void load(false)
   },
   { immediate: true },
 )
+
+onUnmounted(() => {
+  clearTimeout(prefetchTimer)
+})
 </script>
 
 <template>
@@ -226,7 +270,7 @@ watch(
           收入 {{ money(decimal(activeDay.income)) }} · 净支出
           {{ money(decimal(activeDay.spending)) }} {{ currentBook()?.currency }}
         </p>
-        <EntryList :rows="activeDay?.rows ?? []" @changed="load" />
+        <EntryList :rows="activeDay?.rows ?? []" @changed="reloadCurrentMonth" />
       </template>
     </article>
   </section>

@@ -20,6 +20,15 @@ export const ledger = reactive({
 let epoch = 0
 let controller = new AbortController()
 let statsInflight: Promise<void> | null = null
+const mutateListeners = new Set<(ledgerId: string) => void>()
+
+export function onLedgerMutated(fn: (ledgerId: string) => void) {
+  mutateListeners.add(fn)
+}
+
+function notifyLedgerMutated(ledgerId: string) {
+  mutateListeners.forEach((fn) => fn(ledgerId))
+}
 
 export const ledgerEpoch = () => epoch
 
@@ -147,6 +156,7 @@ export async function refresh() {
     ])
     if (!valid(c)) return
     Object.assign(ledger, { accounts, categories, globalBalances, stats, hydrated: true })
+    notifyLedgerMutated(c.id)
     persistWorkspace()
   } finally {
     if (valid(c)) ledger.loading = false
@@ -176,7 +186,9 @@ export async function mutate<T>(action: (c: ReturnType<typeof scope>) => Promise
   const c = scope()
   ledger.writing = true
   try {
-    return await action(c)
+    const result = await action(c)
+    notifyLedgerMutated(c.id)
+    return result
   } finally {
     if (valid(c)) ledger.writing = false
   }

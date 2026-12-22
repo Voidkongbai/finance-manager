@@ -5,6 +5,7 @@ import { bookRequest, currentBook, ledger } from '../composables/ledger'
 import { readable } from '../api/client'
 import type { Page, Transaction } from '../types'
 import { dateKey, money } from '../utils/finance'
+import { seedCalendarMonthCache } from '../composables/calendar-cache'
 import { readDashboardSnapshot, saveDashboardSnapshot } from '../utils/local-cache'
 import AlertMessage from '../components/AlertMessage.vue'
 import EntryList from '../components/EntryList.vue'
@@ -67,6 +68,10 @@ async function load() {
     })
     const monthResult = await bookRequest<Page<Transaction>>('/transactions?' + query)
     if (mine !== version) return
+    // 当月流水完整拉回时同步写入日历月度缓存，从首页切入日历可 0ms 瞬出
+    if (ledgerId && monthResult.total <= MONTH_BATCH_SIZE) {
+      seedCalendarMonthCache(uid || '', ledgerId, monthKey, monthResult.items)
+    }
     if (monthResult.total > 0) {
       fallbackRecent.value = false
       entries.value = monthResult.items

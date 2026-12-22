@@ -58,6 +58,12 @@ export interface DashboardSnapshot {
   savedAt: number
 }
 
+export interface CalendarMonthSnapshot {
+  month: string
+  items: Transaction[]
+  savedAt: number
+}
+
 export interface CacheDriver {
   get<T>(key: string): Promise<T | null>
   set<T>(key: string, value: T): Promise<void>
@@ -269,6 +275,32 @@ export async function saveDashboardSnapshot(
     plainClone({
       ...snapshot,
       items: snapshot.items.slice(0, MAX_CACHED_DASHBOARD_ITEMS),
+      savedAt: Date.now(),
+    }),
+  )
+}
+
+export async function readCalendarMonthSnapshot(
+  userId: string,
+  ledgerId: string,
+  month: string,
+): Promise<CalendarMonthSnapshot | null> {
+  if (!userId || !ledgerId || !month) return null
+  return activeDriver.get<CalendarMonthSnapshot>(`u:${userId}:calendar:${ledgerId}:${month}`)
+}
+
+export async function saveCalendarMonthSnapshot(
+  userId: string,
+  ledgerId: string,
+  month: string,
+  items: Transaction[],
+): Promise<void> {
+  if (!userId || !ledgerId || !month) return
+  await activeDriver.set<CalendarMonthSnapshot>(
+    `u:${userId}:calendar:${ledgerId}:${month}`,
+    plainClone({
+      month,
+      items,
       savedAt: Date.now(),
     }),
   )

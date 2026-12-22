@@ -33,6 +33,9 @@ const imageBusy = ref(false)
 const dragOver = ref(false)
 let dragDepth = 0
 let suppressAutoScroll = false
+let smoothLockUntil = 0
+const BOTTOM_THRESHOLD_PX = 80
+const showScrollBottom = ref(false)
 const previewSrc = ref('')
 const previewAlt = ref('')
 const listRef = ref<HTMLDivElement>()
@@ -63,15 +66,45 @@ const hasUnansweredTail = computed(() => {
   return agent.messages[agent.messages.length - 1].role === 'user'
 })
 
-function scrollBottom() {
+function updateScrollState() {
+  const el = listRef.value
+  if (!el || !agent.messages.length) {
+    showScrollBottom.value = false
+    return
+  }
+  const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
+  if (distanceFromBottom <= BOTTOM_THRESHOLD_PX) {
+    smoothLockUntil = 0
+    showScrollBottom.value = false
+    return
+  }
+  if (Date.now() < smoothLockUntil) return
+  showScrollBottom.value = true
+}
+
+function scrollBottom(force = false) {
+  if (!force && showScrollBottom.value) return
   void nextTick(() => {
     const el = listRef.value
     if (el) el.scrollTop = el.scrollHeight
+    showScrollBottom.value = false
   })
 }
 
+function jumpToBottom() {
+  const el = listRef.value
+  if (!el) return
+  showScrollBottom.value = false
+  smoothLockUntil = Date.now() + 400
+  if (typeof el.scrollTo === 'function') {
+    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
+  } else {
+    el.scrollTop = el.scrollHeight
+  }
+}
+
 onMounted(() => {
-  void loadAgent().then(scrollBottom)
+  void loadAgent().then(() => scrollBottom(true))
 })
 
 watch(
@@ -82,7 +115,11 @@ watch(
     agent.statusText,
   ],
   () => {
-    if (!suppressAutoScroll) scrollBottom()
+    if (!agent.messages.length) {
+      showScrollBottom.value = false
+      return
+    }
+    if (!suppressAutoScroll) scrollBottom(false)
   },
 )
 
@@ -96,6 +133,7 @@ async function onLoadOlder() {
     if (loaded && el) {
       await nextTick()
       el.scrollTop = prevTop + (el.scrollHeight - prevHeight)
+      updateScrollState()
     }
   } finally {
     await nextTick()
@@ -229,6 +267,8 @@ async function submit() {
   draft.value = ''
   pendingImages.value = []
   imageError.value = ''
+  showScrollBottom.value = false
+  scrollBottom(true)
   await sendMessage(text, imgs)
 }
 
@@ -355,221 +395,259 @@ function displayPendingTitle(card: PendingActionCard): string {
     <AlertMessage :message="agent.error" />
     <p v-if="agent.notice" class="agent-notice" role="status">{{ agent.notice }}</p>
 
-    <div ref="listRef" class="agent-messages" role="log" aria-live="polite">
-      <div v-if="agent.loading && !agent.messages.length" class="hint agent-center-hint">
-        正在加载会话记录…
-      </div>
+    <div class="agent-messages-wrap">
+      <div
+        ref="listRef"
+        class="agent-messages"
+        role="log"
+        aria-live="polite"
+        @scroll="updateScrollState"
+      >
+        <div v-if="agent.loading && !agent.messages.length" class="hint agent-center-hint">
+          正在加载会话记录…
+        </div>
 
-      <div v-else-if="!agent.messages.length" class="agent-empty">
-        <div class="agent-empty-mark" aria-hidden="true">✦</div>
-        <h2>账与本 · AI 财务助手</h2>
-        <p class="hint">
-          支持极简口语记账、上传支付/账单截图识图记账、精确整数分收支分析与一键对账补差。单会话超
-          {{ formatTokenCount(agent.contextLimit) }} 自动摘要压缩。
-        </p>
-        <div class="agent-starters">
+        <div v-else-if="!agent.messages.length" class="agent-empty">
+          <div class="agent-empty-mark" aria-hidden="true">✦</div>
+          <h2>账与本 · AI 财务助手</h2>
+          <p class="hint">
+            支持极简口语记账、上传支付/账单截图识图记账、精确整数分收支分析与一键对账补差。单会话超
+            {{ formatTokenCount(agent.contextLimit) }} 自动摘要压缩。
+          </p>
+          <div class="agent-starters">
+            <button
+              v-for="item in starterPrompts"
+              :key="item.label"
+              type="button"
+              class="secondary agent-starter"
+              @click="usePrompt(item.text)"
+            >
+              <strong>{{ item.label }}</strong>
+              <span>{{ item.text }}</span>
+            </button>
+          </div>
+        </div>
+
+        <div v-if="agent.hasMore && agent.messages.length" class="agent-load-more">
           <button
-            v-for="item in starterPrompts"
-            :key="item.label"
             type="button"
-            class="secondary agent-starter"
-            @click="usePrompt(item.text)"
+            class="secondary agent-load-more-btn"
+            :disabled="agent.loadingMore"
+            @click="onLoadOlder"
           >
-            <strong>{{ item.label }}</strong>
-            <span>{{ item.text }}</span>
+            {{ agent.loadingMore ? '正在加载更早消息…' : '加载更早消息' }}
           </button>
         </div>
-      </div>
 
-      <div v-if="agent.hasMore && agent.messages.length" class="agent-load-more">
-        <button
-          type="button"
-          class="secondary agent-load-more-btn"
-          :disabled="agent.loadingMore"
-          @click="onLoadOlder"
-        >
-          {{ agent.loadingMore ? '正在加载更早消息…' : '加载更早消息' }}
-        </button>
-      </div>
+        <template v-for="msg in agent.messages" :key="msg.id">
+          <div v-if="msg.role === 'system_notice'" class="agent-divider">
+            <span>✦ {{ msg.content }}</span>
+          </div>
 
-      <template v-for="msg in agent.messages" :key="msg.id">
-        <div v-if="msg.role === 'system_notice'" class="agent-divider">
-          <span>✦ {{ msg.content }}</span>
-        </div>
-
-        <article
-          v-else
-          class="agent-msg"
-          :class="[`agent-msg-${msg.role}`, { compacted: msg.compacted }]"
-        >
-          <div
-            class="agent-bubble"
-            :class="{ 'agent-bubble-with-cards': msg.cards.length > 0 || Boolean(msg.error) }"
+          <article
+            v-else
+            class="agent-msg"
+            :class="[`agent-msg-${msg.role}`, { compacted: msg.compacted }]"
           >
-            <details v-if="msg.tool_steps.length" class="agent-tools-fold">
-              <summary>
-                <span>
-                  已执行 {{ msg.tool_steps.length }} 步工具
-                  <template v-if="msg.tool_steps.some((s) => s.running)">（进行中…）</template>
-                </span>
-              </summary>
-              <ul class="agent-tool-list">
-                <li v-for="(step, idx) in msg.tool_steps" :key="step.call_id || idx">
-                  <span
-                    class="agent-step-icon"
-                    :class="{
-                      running: step.running,
-                      ok: !step.running && step.ok,
-                      fail: !step.running && step.ok === false,
-                    }"
-                    aria-hidden="true"
-                  >
-                    {{ step.running ? '◌' : step.ok === false ? '!' : '✓' }}
+            <div
+              class="agent-bubble"
+              :class="{ 'agent-bubble-with-cards': msg.cards.length > 0 || Boolean(msg.error) }"
+            >
+              <details v-if="msg.tool_steps.length" class="agent-tools-fold">
+                <summary>
+                  <span>
+                    已执行 {{ msg.tool_steps.length }} 步工具
+                    <template v-if="msg.tool_steps.some((s) => s.running)">（进行中…）</template>
                   </span>
-                  <span>{{ step.label }}</span>
-                </li>
-              </ul>
-            </details>
+                </summary>
+                <ul class="agent-tool-list">
+                  <li v-for="(step, idx) in msg.tool_steps" :key="step.call_id || idx">
+                    <span
+                      class="agent-step-icon"
+                      :class="{
+                        running: step.running,
+                        ok: !step.running && step.ok,
+                        fail: !step.running && step.ok === false,
+                      }"
+                      aria-hidden="true"
+                    >
+                      {{ step.running ? '◌' : step.ok === false ? '!' : '✓' }}
+                    </span>
+                    <span>{{ step.label }}</span>
+                  </li>
+                </ul>
+              </details>
 
-            <template v-if="msg.role === 'user'">
-              <div
-                v-if="msg.images?.length"
-                class="agent-msg-images"
-                :class="{ single: msg.images.length === 1 }"
-              >
-                <button
-                  v-for="(img, imgIdx) in msg.images"
-                  :key="imgIdx"
-                  type="button"
-                  class="agent-msg-image-btn"
-                  :aria-label="`查看图片 ${img.name || imgIdx + 1}`"
-                  @click="openImagePreview(img)"
-                >
-                  <img
-                    :src="imageDataUrl(img)"
-                    :alt="img.name || '账单图片'"
-                    loading="lazy"
-                    decoding="async"
-                  />
-                </button>
-              </div>
-              <p v-if="msg.content" class="agent-user-text">{{ msg.content }}</p>
-            </template>
-            <template v-else>
-              <MarkdownBlocks v-if="msg.content" :content="msg.content" />
-              <p v-else-if="msg.streaming" class="hint">{{ agent.statusText || '思考中…' }}</p>
-            </template>
-
-            <!-- 结构化流水结果卡 & 待确认提案卡 -->
-            <div v-if="msg.cards.length" class="agent-cards">
-              <template v-for="(card, ci) in msg.cards" :key="ci">
+              <template v-if="msg.role === 'user'">
                 <div
-                  v-if="card.type === 'transaction_recorded'"
-                  class="agent-card agent-card-tx"
-                  :data-kind="card.kind"
-                  :data-status="card.status === 'void' ? 'cancelled' : 'executed'"
-                  :class="{ voided: card.status === 'void' }"
+                  v-if="msg.images?.length"
+                  class="agent-msg-images"
+                  :class="{ single: msg.images.length === 1 }"
                 >
-                  <div class="agent-card-head">
-                    <div class="agent-card-summary">
-                      <strong class="agent-card-title"
-                        >{{ card.ledger_name }} · {{ card.kind_label }}</strong
-                      >
-                      <strong class="agent-card-amount amount"
-                        >{{ card.currency }} {{ card.amount }}</strong
-                      >
-                      <span
-                        class="agent-status-tag"
-                        :class="card.status === 'void' ? 'cancelled' : 'executed'"
-                      >
-                        {{ card.status === 'void' ? '已撤销' : '已入账' }}
-                      </span>
-                    </div>
-                    <div v-if="card.status !== 'void'" class="agent-card-actions">
-                      <button
-                        type="button"
-                        class="secondary agent-card-btn"
-                        :disabled="agent.undoBusyId === card.transaction_id"
-                        @click="undoRecordedTransaction(card.ledger_id, card.transaction_id)"
-                      >
-                        {{ agent.undoBusyId === card.transaction_id ? '撤销中…' : '一键撤销' }}
-                      </button>
-                      <RouterLink
-                        to="/transactions"
-                        class="text-button agent-card-link"
-                        @click="$emit('close')"
-                      >
-                        查看流水 ›
-                      </RouterLink>
-                    </div>
-                  </div>
-                  <div class="agent-card-inline-meta">
-                    <span>{{
-                      card.occurred_time ? `${card.date} ${card.occurred_time}` : card.date
-                    }}</span>
-                    <span v-if="card.category_name">{{ card.category_name }}</span>
-                    <span v-if="card.account_text">{{ card.account_text }}</span>
-                    <span v-if="card.memo">{{ card.memo }}</span>
-                  </div>
-                </div>
-
-                <div
-                  v-else-if="card.type === 'pending_action'"
-                  class="agent-card agent-card-pending"
-                  :data-status="card.status"
-                >
-                  <div class="agent-card-head">
-                    <div class="agent-card-summary">
-                      <strong class="agent-card-title">{{ displayPendingTitle(card) }}</strong>
-                      <span v-if="card.subtitle" class="agent-card-subtitle">{{
-                        card.subtitle
-                      }}</span>
-                      <span class="agent-status-tag" :class="card.status">
-                        {{
-                          card.status === 'pending'
-                            ? '待确认'
-                            : card.status === 'executed'
-                              ? '已执行'
-                              : card.status === 'expired'
-                                ? '已过期'
-                                : '已取消'
-                        }}
-                      </span>
-                    </div>
-                    <div v-if="card.status === 'pending'" class="agent-card-actions">
-                      <button
-                        type="button"
-                        class="agent-card-btn"
-                        :disabled="agent.actionBusyId === card.action_id"
-                        @click="confirmPendingAction(card.action_id)"
-                      >
-                        {{ agent.actionBusyId === card.action_id ? '执行中…' : '确认执行' }}
-                      </button>
-                      <button
-                        type="button"
-                        class="secondary agent-card-btn"
-                        :disabled="agent.actionBusyId === card.action_id"
-                        @click="cancelPendingAction(card.action_id)"
-                      >
-                        取消
-                      </button>
-                    </div>
-                  </div>
-                  <ul
-                    v-if="card.details?.length && isMultiRowDetails(card)"
-                    class="agent-card-details"
+                  <button
+                    v-for="(img, imgIdx) in msg.images"
+                    :key="imgIdx"
+                    type="button"
+                    class="agent-msg-image-btn"
+                    :aria-label="`查看图片 ${img.name || imgIdx + 1}`"
+                    @click="openImagePreview(img)"
                   >
-                    <li v-for="(line, li) in card.details" :key="li">{{ line }}</li>
-                  </ul>
-                  <div v-else-if="card.details?.length" class="agent-card-inline-meta">
-                    <span v-for="(line, li) in card.details" :key="li">{{ line }}</span>
-                  </div>
+                    <img
+                      :src="imageDataUrl(img)"
+                      :alt="img.name || '账单图片'"
+                      loading="lazy"
+                      decoding="async"
+                    />
+                  </button>
                 </div>
+                <p v-if="msg.content" class="agent-user-text">{{ msg.content }}</p>
               </template>
-            </div>
+              <template v-else>
+                <MarkdownBlocks v-if="msg.content" :content="msg.content" />
+                <p v-else-if="msg.streaming" class="hint">{{ agent.statusText || '思考中…' }}</p>
+              </template>
 
-            <div v-if="msg.role === 'assistant' && msg.error" class="agent-msg-error" role="alert">
-              <p class="agent-msg-error-text">{{ msg.error }}</p>
+              <!-- 结构化流水结果卡 & 待确认提案卡 -->
+              <div v-if="msg.cards.length" class="agent-cards">
+                <template v-for="(card, ci) in msg.cards" :key="ci">
+                  <div
+                    v-if="card.type === 'transaction_recorded'"
+                    class="agent-card agent-card-tx"
+                    :data-kind="card.kind"
+                    :data-status="card.status === 'void' ? 'cancelled' : 'executed'"
+                    :class="{ voided: card.status === 'void' }"
+                  >
+                    <div class="agent-card-head">
+                      <div class="agent-card-summary">
+                        <strong class="agent-card-title"
+                          >{{ card.ledger_name }} · {{ card.kind_label }}</strong
+                        >
+                        <strong class="agent-card-amount amount"
+                          >{{ card.currency }} {{ card.amount }}</strong
+                        >
+                        <span
+                          class="agent-status-tag"
+                          :class="card.status === 'void' ? 'cancelled' : 'executed'"
+                        >
+                          {{ card.status === 'void' ? '已撤销' : '已入账' }}
+                        </span>
+                      </div>
+                      <div v-if="card.status !== 'void'" class="agent-card-actions">
+                        <button
+                          type="button"
+                          class="secondary agent-card-btn"
+                          :disabled="agent.undoBusyId === card.transaction_id"
+                          @click="undoRecordedTransaction(card.ledger_id, card.transaction_id)"
+                        >
+                          {{ agent.undoBusyId === card.transaction_id ? '撤销中…' : '一键撤销' }}
+                        </button>
+                        <RouterLink
+                          to="/transactions"
+                          class="text-button agent-card-link"
+                          @click="$emit('close')"
+                        >
+                          查看流水 ›
+                        </RouterLink>
+                      </div>
+                    </div>
+                    <div class="agent-card-inline-meta">
+                      <span>{{
+                        card.occurred_time ? `${card.date} ${card.occurred_time}` : card.date
+                      }}</span>
+                      <span v-if="card.category_name">{{ card.category_name }}</span>
+                      <span v-if="card.account_text">{{ card.account_text }}</span>
+                      <span v-if="card.memo">{{ card.memo }}</span>
+                    </div>
+                  </div>
+
+                  <div
+                    v-else-if="card.type === 'pending_action'"
+                    class="agent-card agent-card-pending"
+                    :data-status="card.status"
+                  >
+                    <div class="agent-card-head">
+                      <div class="agent-card-summary">
+                        <strong class="agent-card-title">{{ displayPendingTitle(card) }}</strong>
+                        <span v-if="card.subtitle" class="agent-card-subtitle">{{
+                          card.subtitle
+                        }}</span>
+                        <span class="agent-status-tag" :class="card.status">
+                          {{
+                            card.status === 'pending'
+                              ? '待确认'
+                              : card.status === 'executed'
+                                ? '已执行'
+                                : card.status === 'expired'
+                                  ? '已过期'
+                                  : '已取消'
+                          }}
+                        </span>
+                      </div>
+                      <div v-if="card.status === 'pending'" class="agent-card-actions">
+                        <button
+                          type="button"
+                          class="agent-card-btn"
+                          :disabled="agent.actionBusyId === card.action_id"
+                          @click="confirmPendingAction(card.action_id)"
+                        >
+                          {{ agent.actionBusyId === card.action_id ? '执行中…' : '确认执行' }}
+                        </button>
+                        <button
+                          type="button"
+                          class="secondary agent-card-btn"
+                          :disabled="agent.actionBusyId === card.action_id"
+                          @click="cancelPendingAction(card.action_id)"
+                        >
+                          取消
+                        </button>
+                      </div>
+                    </div>
+                    <ul
+                      v-if="card.details?.length && isMultiRowDetails(card)"
+                      class="agent-card-details"
+                    >
+                      <li v-for="(line, li) in card.details" :key="li">{{ line }}</li>
+                    </ul>
+                    <div v-else-if="card.details?.length" class="agent-card-inline-meta">
+                      <span v-for="(line, li) in card.details" :key="li">{{ line }}</span>
+                    </div>
+                  </div>
+                </template>
+              </div>
+
+              <div
+                v-if="msg.role === 'assistant' && msg.error"
+                class="agent-msg-error"
+                role="alert"
+              >
+                <p class="agent-msg-error-text">{{ msg.error }}</p>
+                <div class="agent-msg-error-actions">
+                  <button
+                    type="button"
+                    class="agent-card-btn"
+                    :disabled="agent.streaming"
+                    @click="retryLastMessage"
+                  >
+                    重新发送
+                  </button>
+                  <button
+                    type="button"
+                    class="secondary agent-card-btn"
+                    :disabled="agent.streaming"
+                    @click="openAgentSettings('provider')"
+                  >
+                    切换模型
+                  </button>
+                </div>
+              </div>
+            </div>
+          </article>
+        </template>
+
+        <article v-if="hasUnansweredTail" class="agent-msg agent-msg-assistant">
+          <div class="agent-bubble agent-bubble-with-cards">
+            <div class="agent-msg-error" role="alert">
+              <p class="agent-msg-error-text">上一条消息未收到模型回复，请重试或切换模型。</p>
               <div class="agent-msg-error-actions">
                 <button
                   type="button"
@@ -591,33 +669,30 @@ function displayPendingTitle(card: PendingActionCard): string {
             </div>
           </div>
         </article>
-      </template>
-
-      <article v-if="hasUnansweredTail" class="agent-msg agent-msg-assistant">
-        <div class="agent-bubble agent-bubble-with-cards">
-          <div class="agent-msg-error" role="alert">
-            <p class="agent-msg-error-text">上一条消息未收到模型回复，请重试或切换模型。</p>
-            <div class="agent-msg-error-actions">
-              <button
-                type="button"
-                class="agent-card-btn"
-                :disabled="agent.streaming"
-                @click="retryLastMessage"
-              >
-                重新发送
-              </button>
-              <button
-                type="button"
-                class="secondary agent-card-btn"
-                :disabled="agent.streaming"
-                @click="openAgentSettings('provider')"
-              >
-                切换模型
-              </button>
-            </div>
-          </div>
-        </div>
-      </article>
+      </div>
+      <button
+        v-if="showScrollBottom"
+        type="button"
+        class="secondary agent-scroll-bottom-btn"
+        aria-label="回到底部"
+        title="回到底部"
+        @click="jumpToBottom"
+      >
+        <svg
+          viewBox="0 0 24 24"
+          width="17"
+          height="17"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2.2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M12 5v14" />
+          <path d="m19 12-7 7-7-7" />
+        </svg>
+      </button>
     </div>
 
     <form class="agent-composer" @submit.prevent="submit">

@@ -796,6 +796,23 @@ describe('Agent Markdown 与交互卡片', () => {
     expect(requestedUrls.some((u) => u.includes('/api/agent/session?before_id=10'))).toBe(true)
     expect(agent.messages.map((m) => m.id)).toEqual([1, 10])
     expect(wrapper.find('.agent-load-more-btn').exists()).toBe(false)
+
+    // 滚动测试：初始在底部时不显示「回到底部」按钮；向上滚动后显示，点击后滚底并隐藏
+    const listEl = wrapper.find('.agent-messages').element as HTMLDivElement
+    Object.defineProperty(listEl, 'scrollHeight', { configurable: true, value: 1200 })
+    Object.defineProperty(listEl, 'clientHeight', { configurable: true, value: 400 })
+    listEl.scrollTop = 800
+    await wrapper.find('.agent-messages').trigger('scroll')
+    expect(wrapper.find('.agent-scroll-bottom-btn').exists()).toBe(false)
+
+    listEl.scrollTop = 200
+    await wrapper.find('.agent-messages').trigger('scroll')
+    const backBtn = wrapper.find('.agent-scroll-bottom-btn')
+    expect(backBtn.exists()).toBe(true)
+
+    await backBtn.trigger('click')
+    expect(listEl.scrollTop).toBe(1200)
+    expect(wrapper.find('.agent-scroll-bottom-btn').exists()).toBe(false)
     vi.unstubAllGlobals()
   })
 })
