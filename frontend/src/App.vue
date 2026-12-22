@@ -3,8 +3,9 @@ import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { auth, logout } from './composables/auth'
 import { agent } from './composables/agent'
-import { currentBook, ledger, loadBooks, selectBook } from './composables/ledger'
+import { currentBook, ensureStats, ledger, loadBooks, selectBook } from './composables/ledger'
 import { readable, request } from './api/client'
+import { applyAppUpdate, dismissAppUpdate, swUpdateAvailable } from './utils/sw'
 import type { Ledger } from './types'
 import AgentDrawer from './components/AgentDrawer.vue'
 import AgentSettingsModal from './components/AgentSettingsModal.vue'
@@ -78,10 +79,20 @@ watch(
       if (auth.ready) await router.replace('/login')
       return
     }
+    if (ledger.hydrated || auth.syncing) return
     try {
       await loadBooks()
     } catch (e) {
       error.value = readable(e)
+    }
+  },
+  { immediate: true },
+)
+watch(
+  () => [route.path, ledger.id, Boolean(ledger.stats)],
+  ([path, id, hasStats]) => {
+    if (id && !hasStats && (path === '/' || path === '/statistics')) {
+      void ensureStats()
     }
   },
   { immediate: true },
@@ -234,6 +245,19 @@ async function exit() {
       </header>
 
       <AlertMessage :message="error" />
+      <div
+        v-if="swUpdateAvailable && !agent.streaming && !ledger.writing"
+        class="app-update-banner"
+        role="status"
+      >
+        <span>发现新版本界面，刷新后立即生效</span>
+        <div class="app-update-actions">
+          <button type="button" class="secondary app-update-btn" @click="dismissAppUpdate">
+            稍后
+          </button>
+          <button type="button" class="app-update-btn" @click="applyAppUpdate">立即刷新</button>
+        </div>
+      </div>
       <div v-if="ledger.loading && !accountPage" class="hint" role="status">正在加载当前账本…</div>
       <section v-if="!ledger.loading && !ledger.id && !accountPage" class="empty-state">
         <h2>从第一本账开始</h2>

@@ -23,7 +23,9 @@ const EXT_TO_MIME: Record<string, AgentImageMime> = {
 }
 
 export function imageDataUrl(img: AgentImage): string {
-  return `data:${img.media_type};base64,${img.data}`
+  if (img.url) return img.url
+  if (img.data) return `data:${img.media_type};base64,${img.data}`
+  return ''
 }
 
 function resolveMime(file: File): AgentImageMime | null {

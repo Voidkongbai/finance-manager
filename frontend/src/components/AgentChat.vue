@@ -8,12 +8,14 @@ import {
   confirmPendingAction,
   formatTokenCount,
   loadAgent,
+  loadOlderMessages,
   openAgentSettings,
   retryLastMessage,
   sendMessage,
   stopStream,
   undoRecordedTransaction,
 } from '../composables/agent'
+import { auth } from '../composables/auth'
 import { currentBook } from '../composables/ledger'
 import type { AgentImage, PendingActionCard } from '../types/agent'
 import { MAX_AGENT_IMAGES, imageDataUrl, prepareAgentImage } from '../utils/agent-images'
@@ -30,6 +32,7 @@ const imageError = ref('')
 const imageBusy = ref(false)
 const dragOver = ref(false)
 let dragDepth = 0
+let suppressAutoScroll = false
 const previewSrc = ref('')
 const previewAlt = ref('')
 const listRef = ref<HTMLDivElement>()
@@ -78,8 +81,27 @@ watch(
     agent.messages[agent.messages.length - 1]?.error,
     agent.statusText,
   ],
-  () => scrollBottom(),
+  () => {
+    if (!suppressAutoScroll) scrollBottom()
+  },
 )
+
+async function onLoadOlder() {
+  const el = listRef.value
+  const prevHeight = el?.scrollHeight ?? 0
+  const prevTop = el?.scrollTop ?? 0
+  suppressAutoScroll = true
+  try {
+    const loaded = await loadOlderMessages()
+    if (loaded && el) {
+      await nextTick()
+      el.scrollTop = prevTop + (el.scrollHeight - prevHeight)
+    }
+  } finally {
+    await nextTick()
+    suppressAutoScroll = false
+  }
+}
 
 async function addImageFiles(files: FileList | File[]) {
   const list = Array.from(files)
@@ -271,6 +293,14 @@ function displayPendingTitle(card: PendingActionCard): string {
         >
           {{ formatTokenCount(agent.contextTokens) }} / {{ formatTokenCount(agent.contextLimit) }}
         </button>
+        <span
+          v-if="agent.syncing || auth.syncing"
+          class="agent-sync-hint"
+          role="status"
+          aria-live="polite"
+        >
+          同步中…
+        </span>
       </div>
       <div class="agent-toolbar-actions">
         <button
@@ -350,6 +380,17 @@ function displayPendingTitle(card: PendingActionCard): string {
         </div>
       </div>
 
+      <div v-if="agent.hasMore && agent.messages.length" class="agent-load-more">
+        <button
+          type="button"
+          class="secondary agent-load-more-btn"
+          :disabled="agent.loadingMore"
+          @click="onLoadOlder"
+        >
+          {{ agent.loadingMore ? '正在加载更早消息…' : '加载更早消息' }}
+        </button>
+      </div>
+
       <template v-for="msg in agent.messages" :key="msg.id">
         <div v-if="msg.role === 'system_notice'" class="agent-divider">
           <span>✦ {{ msg.content }}</span>
@@ -403,7 +444,12 @@ function displayPendingTitle(card: PendingActionCard): string {
                   :aria-label="`查看图片 ${img.name || imgIdx + 1}`"
                   @click="openImagePreview(img)"
                 >
-                  <img :src="imageDataUrl(img)" :alt="img.name || '账单图片'" />
+                  <img
+                    :src="imageDataUrl(img)"
+                    :alt="img.name || '账单图片'"
+                    loading="lazy"
+                    decoding="async"
+                  />
                 </button>
               </div>
               <p v-if="msg.content" class="agent-user-text">{{ msg.content }}</p>

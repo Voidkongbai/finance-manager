@@ -9,13 +9,20 @@ export class ApiError extends Error {
 let controller = new AbortController(),
   generation = 0,
   csrfToken = '',
-  onUnauthorized = () => {}
+  onUnauthorized = () => {},
+  beforeWriteHook: (() => Promise<void>) | null = null
 const downloads = new Set<string>()
 export function installUnauthorized(handler: () => void) {
   onUnauthorized = handler
 }
+export function installBeforeWrite(handler: (() => Promise<void>) | null) {
+  beforeWriteHook = handler
+}
 export function setCsrf(value: string) {
   csrfToken = value
+}
+export function hasCsrf() {
+  return Boolean(csrfToken)
 }
 export function resetClient() {
   controller.abort()
@@ -37,11 +44,14 @@ export interface Options {
   timeoutMs?: number
 }
 export async function request<T>(path: string, options: Options = {}): Promise<T> {
+  const isWrite = Boolean(options.method && !['GET', 'HEAD'].includes(options.method))
+  if (isWrite && !options.csrf && !csrfToken && beforeWriteHook) {
+    await beforeWriteHook()
+  }
   const mine = generation
   const headers = new Headers()
   if (options.json !== undefined) headers.set('Content-Type', 'application/json')
-  if (options.method && !['GET', 'HEAD'].includes(options.method))
-    headers.set('X-CSRF-Token', options.csrf ?? csrfToken)
+  if (isWrite) headers.set('X-CSRF-Token', options.csrf ?? csrfToken)
   const signal = AbortSignal.any([
     controller.signal,
     ...(options.signal ? [options.signal] : []),
@@ -108,6 +118,9 @@ export async function streamSsePost(
   onEvent: (event: Record<string, unknown>) => void,
   signal?: AbortSignal,
 ): Promise<void> {
+  if (!csrfToken && beforeWriteHook) {
+    await beforeWriteHook()
+  }
   const mine = generation
   const headers = new Headers({
     'Content-Type': 'application/json',

@@ -414,44 +414,85 @@ async def compact_session(
     }
 
 
-def _hydrate_cards_in_db(c, user_id: str, cards: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    if not cards:
-        return []
-    pending_rows = {
-        r["id"]: dict(r)
-        for r in c.execute(
-            "SELECT id,status,result_json,resolved_at FROM agent_pending_actions WHERE user_id=?",
-            (user_id,),
-        )
-    }
-    tx_ids = [
-        str(card["transaction_id"])
-        for card in cards
-        if card.get("type") == "transaction_recorded" and card.get("transaction_id")
-    ]
+def _hydrate_cards_batch(c, user_id: str, card_lists: list[list[dict[str, Any]]]) -> list[list[dict[str, Any]]]:
+    """一次性批量水合多条消息中的待确认卡片与流水卡片状态，避免 N+1 查询。"""
+    action_ids: list[str] = []
+    tx_ids: list[str] = []
+    for cards in card_lists:
+        for card in cards:
+            if card.get("type") == "pending_action" and card.get("action_id"):
+                action_ids.append(str(card["action_id"]))
+            elif card.get("type") == "transaction_recorded" and card.get("transaction_id"):
+                tx_ids.append(str(card["transaction_id"]))
+
+    pending_rows: dict[str, dict[str, Any]] = {}
+    if action_ids:
+        unique_actions = list(dict.fromkeys(action_ids))
+        slots = ",".join("?" for _ in unique_actions)
+        pending_rows = {
+            r["id"]: dict(r)
+            for r in c.execute(
+                f"SELECT id,status,result_json,resolved_at FROM agent_pending_actions "
+                f"WHERE user_id=? AND id IN ({slots})",
+                [user_id, *unique_actions],
+            )
+        }
+
     tx_status: dict[str, str] = {}
     if tx_ids:
-        unique_ids = list(dict.fromkeys(tx_ids))
-        slots = ",".join("?" for _ in unique_ids)
+        unique_txs = list(dict.fromkeys(tx_ids))
+        slots = ",".join("?" for _ in unique_txs)
         rows = c.execute(
             f"SELECT t.id, t.status FROM transactions t "
             f"JOIN ledgers l ON l.id = t.ledger_id "
             f"WHERE l.owner_user_id=? AND t.id IN ({slots})",
-            [user_id, *unique_ids],
+            [user_id, *unique_txs],
         ).fetchall()
         tx_status = {r["id"]: r["status"] for r in rows}
 
-    out: list[dict[str, Any]] = []
-    for card in cards:
-        copy = dict(card)
-        if copy.get("type") == "pending_action" and copy.get("action_id") in pending_rows:
-            st = pending_rows[copy["action_id"]]
-            copy["status"] = st["status"]
-            copy["resolved_at"] = st["resolved_at"]
-        elif copy.get("type") == "transaction_recorded" and copy.get("transaction_id") in tx_status:
-            copy["status"] = tx_status[copy["transaction_id"]]
-        out.append(copy)
-    return out
+    hydrated_lists: list[list[dict[str, Any]]] = []
+    for cards in card_lists:
+        out: list[dict[str, Any]] = []
+        for card in cards:
+            copy = dict(card)
+            if copy.get("type") == "pending_action" and copy.get("action_id") in pending_rows:
+                st = pending_rows[copy["action_id"]]
+                copy["status"] = st["status"]
+                copy["resolved_at"] = st["resolved_at"]
+            elif copy.get("type") == "transaction_recorded" and copy.get("transaction_id") in tx_status:
+                copy["status"] = tx_status[copy["transaction_id"]]
+            out.append(copy)
+        hydrated_lists.append(out)
+    return hydrated_lists
+
+
+def _hydrate_cards_in_db(c, user_id: str, cards: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    if not cards:
+        return []
+    return _hydrate_cards_batch(c, user_id, [cards])[0]
+
+
+def get_message_image(db_path: str, user_id: str, message_id: int, image_index: int) -> tuple[bytes, str]:
+    """按用户权限读取单条历史消息附带的原始图片二进制（供独立缓存端点返回）。"""
+    if message_id <= 0 or image_index < 0:
+        raise DomainError("图片不存在", 404)
+    with db.reading(db_path) as c:
+        row = c.execute(
+            "SELECT cards_json FROM agent_messages WHERE id=? AND user_id=? AND role='user'",
+            (message_id, user_id),
+        ).fetchone()
+    if row is None or not row["cards_json"]:
+        raise DomainError("图片不存在", 404)
+    _, images = _parse_user_meta(row["cards_json"])
+    if image_index >= len(images):
+        raise DomainError("图片不存在", 404)
+    img = images[image_index]
+    try:
+        raw = base64.b64decode(img["data"], validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise DomainError("图片数据已损坏", 404) from exc
+    media_type = img.get("media_type") or _detect_image_mime(raw) or "application/octet-stream"
+    return raw, media_type
 
 
 def _collect_trailing_tool_turn(c, user_id: str) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]], dict[str, Any]] | None:
@@ -510,123 +551,332 @@ def _collect_trailing_tool_turn(c, user_id: str) -> tuple[dict[str, Any], list[d
     return user_row, tool_steps, _hydrate_cards_in_db(c, user_id, cards), last_tool
 
 
-def get_session_view(db_path: str, user_id: str, username: str, active_ledger_id: str | None = None) -> dict[str, Any]:
-    with db.transaction(db_path) as c:
-        session = _ensure_session_row(c, user_id)
-        context_limit = _user_context_limit(c, user_id)
-        active_llm = _load_active_llm_messages(c, user_id)
-        system_prompt = _build_runtime_prompt(c, user_id, username, session["summary"])
-        context_tokens = _estimate_context_tokens(system_prompt, session, active_llm)
+def _build_timeline_entries(raw_rows: list[Any], *, is_latest_page: bool) -> list[tuple[int, dict[str, Any]]]:
+    """将原始 agent_messages 行归并为前端可见对话气泡，同时记录每个气泡起始 DB id。"""
+    entries: list[tuple[int, dict[str, Any]]] = []
+    pending_tools: list[dict[str, Any]] = []
+    pending_cards: list[dict[str, Any]] = []
+    pending_partial_texts: list[str] = []
+    pending_first_id: int | None = None
+    last_tool_meta: tuple[int, str] | None = None
 
-        # 读取所有可见消息（保留最近 200 条以防历史过长卡顿前端）
-        raw_rows = c.execute(
-            "SELECT id,role,content,tool_calls_json,tool_name,cards_json,compacted,created_at "
-            "FROM agent_messages WHERE user_id=? ORDER BY id DESC LIMIT 200",
-            (user_id,),
-        ).fetchall()
-        raw_rows = list(reversed(raw_rows))
-
-        # 将连续的中间 tool 调用归并到最终 assistant 回复上，前端展示干净有序
-        timeline: list[dict[str, Any]] = []
-        pending_tools: list[dict[str, Any]] = []
-        pending_cards: list[dict[str, Any]] = []
-        pending_partial_texts: list[str] = []
-        last_tool_meta: tuple[int, str] | None = None
-
-        for r in raw_rows:
-            role = r["role"]
-            if role == "tool":
-                t_ok = True
+    for r in raw_rows:
+        role = r["role"]
+        row_id = int(r["id"])
+        if role == "tool":
+            if pending_first_id is None:
+                pending_first_id = row_id
+            t_ok = True
+            try:
+                parsed = json.loads(r["content"] or "{}")
+                if isinstance(parsed, dict) and parsed.get("error"):
+                    t_ok = False
+            except Exception:
+                pass
+            pending_tools.append({
+                "name": r["tool_name"] or "tool",
+                "label": TOOL_LABELS.get(r["tool_name"] or "", r["tool_name"] or "工具调用"),
+                "ok": t_ok,
+            })
+            if r["cards_json"]:
                 try:
-                    parsed = json.loads(r["content"] or "{}")
-                    if isinstance(parsed, dict) and parsed.get("error"):
-                        t_ok = False
+                    pending_cards.extend(json.loads(r["cards_json"]))
                 except Exception:
                     pass
-                pending_tools.append({
-                    "name": r["tool_name"] or "tool",
-                    "label": TOOL_LABELS.get(r["tool_name"] or "", r["tool_name"] or "工具调用"),
-                    "ok": t_ok,
-                })
-                if r["cards_json"]:
-                    try:
-                        pending_cards.extend(json.loads(r["cards_json"]))
-                    except Exception:
-                        pass
-                last_tool_meta = (int(r["id"]), r["created_at"])
-                continue
-            if role == "assistant" and r["tool_calls_json"]:
-                if (r["content"] or "").strip():
-                    pending_partial_texts.append((r["content"] or "").strip())
-                continue
-            if role == "assistant":
-                own_cards = []
-                if r["cards_json"]:
-                    try:
-                        own_cards = json.loads(r["cards_json"])
-                    except Exception:
-                        pass
-                merged_cards = _hydrate_cards_in_db(c, user_id, own_cards or pending_cards)
-                timeline.append({
-                    "id": r["id"],
+            last_tool_meta = (row_id, r["created_at"])
+            continue
+        if role == "assistant" and r["tool_calls_json"]:
+            if pending_first_id is None:
+                pending_first_id = row_id
+            if (r["content"] or "").strip():
+                pending_partial_texts.append((r["content"] or "").strip())
+            continue
+        if role == "assistant":
+            own_cards = []
+            if r["cards_json"]:
+                try:
+                    own_cards = json.loads(r["cards_json"])
+                except Exception:
+                    pass
+            start_id = pending_first_id if pending_first_id is not None else row_id
+            entries.append((
+                start_id,
+                {
+                    "id": row_id,
                     "role": "assistant",
                     "content": r["content"],
                     "tool_steps": pending_tools,
-                    "cards": merged_cards,
+                    "cards": own_cards or pending_cards,
                     "compacted": bool(r["compacted"]),
                     "created_at": r["created_at"],
-                })
-                pending_tools = []
-                pending_cards = []
-                pending_partial_texts = []
-                last_tool_meta = None
-                continue
-            if role in ("user", "system_notice"):
-                if pending_tools or pending_cards:
-                    timeline.append({
-                        "id": f"incomplete-{last_tool_meta[0] if last_tool_meta else r['id']}",
+                },
+            ))
+            pending_tools = []
+            pending_cards = []
+            pending_partial_texts = []
+            pending_first_id = None
+            last_tool_meta = None
+            continue
+        if role in ("user", "system_notice"):
+            if pending_tools or pending_cards:
+                inc_start = pending_first_id if pending_first_id is not None else (last_tool_meta[0] if last_tool_meta else row_id)
+                entries.append((
+                    inc_start,
+                    {
+                        "id": f"incomplete-{last_tool_meta[0] if last_tool_meta else row_id}",
                         "role": "assistant",
                         "content": "\n\n".join(pending_partial_texts),
                         "tool_steps": pending_tools,
-                        "cards": _hydrate_cards_in_db(c, user_id, pending_cards),
+                        "cards": pending_cards,
                         "compacted": False,
                         "created_at": last_tool_meta[1] if last_tool_meta else r["created_at"],
-                    })
-                pending_tools = []
-                pending_cards = []
-                pending_partial_texts = []
-                last_tool_meta = None
-                _, user_images = _parse_user_meta(r["cards_json"]) if role == "user" else ("", [])
-                timeline.append({
-                    "id": r["id"],
+                    },
+                ))
+            pending_tools = []
+            pending_cards = []
+            pending_partial_texts = []
+            pending_first_id = None
+            last_tool_meta = None
+            _, user_images = _parse_user_meta(r["cards_json"]) if role == "user" else ("", [])
+            image_refs = [
+                {
+                    "media_type": img["media_type"],
+                    "name": img.get("name") or "",
+                    "url": f"/api/agent/messages/{row_id}/images/{idx}",
+                }
+                for idx, img in enumerate(user_images)
+            ]
+            entries.append((
+                row_id,
+                {
+                    "id": row_id,
                     "role": role,
                     "content": r["content"],
-                    "images": user_images,
+                    "images": image_refs,
                     "tool_steps": [],
                     "cards": [],
                     "compacted": bool(r["compacted"]),
                     "created_at": r["created_at"],
-                })
+                },
+            ))
 
-        if pending_tools or pending_cards:
-            timeline.append({
-                "id": f"incomplete-{last_tool_meta[0] if last_tool_meta else 0}",
-                "role": "assistant",
-                "content": "\n\n".join(pending_partial_texts),
-                "tool_steps": pending_tools,
-                "cards": _hydrate_cards_in_db(c, user_id, pending_cards),
-                "compacted": False,
-                "created_at": last_tool_meta[1] if last_tool_meta else db.now(),
-                "error": "已执行财务工具并保留结果卡片，但生成最终回复时中断，可点击重新发送继续完成回复。",
-            })
+    if pending_tools or pending_cards:
+        inc_start = pending_first_id if pending_first_id is not None else (last_tool_meta[0] if last_tool_meta else 0)
+        tail_msg: dict[str, Any] = {
+            "id": f"incomplete-{last_tool_meta[0] if last_tool_meta else 0}",
+            "role": "assistant",
+            "content": "\n\n".join(pending_partial_texts),
+            "tool_steps": pending_tools,
+            "cards": pending_cards,
+            "compacted": False,
+            "created_at": last_tool_meta[1] if last_tool_meta else db.now(),
+        }
+        if is_latest_page:
+            tail_msg["error"] = "已执行财务工具并保留结果卡片，但生成最终回复时中断，可点击重新发送继续完成回复。"
+        entries.append((inc_start, tail_msg))
+
+    return entries
+
+
+def get_session_view(
+    db_path: str,
+    user_id: str,
+    username: str,
+    active_ledger_id: str | None = None,
+    *,
+    limit: int = 30,
+    before_id: int | None = None,
+) -> dict[str, Any]:
+    page_limit = max(1, min(int(limit or 30), 100))
+    is_latest_page = before_id is None
+    with db.transaction(db_path) as c:
+        session = _ensure_session_row(c, user_id)
+        context_limit = _user_context_limit(c, user_id)
+        if is_latest_page:
+            active_llm = _load_active_llm_messages(c, user_id)
+            system_prompt = _build_runtime_prompt(c, user_id, username, session["summary"])
+            context_tokens = _estimate_context_tokens(system_prompt, session, active_llm)
+        else:
+            context_tokens = int(session.get("last_prompt_tokens") or 0)
+
+        # 按需分批向前读取原始行，凑足 page_limit + 1 个完整对话气泡，避免腰斩中间工具链
+        raw_fetch_limit = max(page_limit * 4, 80)
+        max_raw_scan = 2000
+        raw_rows: list[Any] = []
+        entries: list[tuple[int, dict[str, Any]]] = []
+        reached_db_start = False
+
+        while True:
+            if before_id is not None:
+                raw_rows = c.execute(
+                    "SELECT id,role,content,tool_calls_json,tool_name,cards_json,compacted,created_at "
+                    "FROM agent_messages WHERE user_id=? AND id<? ORDER BY id DESC LIMIT ?",
+                    (user_id, before_id, raw_fetch_limit),
+                ).fetchall()
+            else:
+                raw_rows = c.execute(
+                    "SELECT id,role,content,tool_calls_json,tool_name,cards_json,compacted,created_at "
+                    "FROM agent_messages WHERE user_id=? ORDER BY id DESC LIMIT ?",
+                    (user_id, raw_fetch_limit),
+                ).fetchall()
+            reached_db_start = len(raw_rows) < raw_fetch_limit
+            ordered_rows = list(reversed(raw_rows))
+            entries = _build_timeline_entries(ordered_rows, is_latest_page=is_latest_page)
+            if reached_db_start or len(entries) > page_limit or raw_fetch_limit >= max_raw_scan:
+                break
+            raw_fetch_limit = min(raw_fetch_limit * 2, max_raw_scan)
+
+        has_more = False
+        if len(entries) > page_limit:
+            entries = entries[-page_limit:]
+            has_more = True
+        elif not reached_db_start and entries:
+            oldest_row_id = entries[0][0]
+            earlier = c.execute(
+                "SELECT 1 FROM agent_messages WHERE user_id=? AND id<? LIMIT 1",
+                (user_id, oldest_row_id),
+            ).fetchone()
+            has_more = earlier is not None
+
+        messages = [item[1] for item in entries]
+        hydrated_lists = _hydrate_cards_batch(c, user_id, [m["cards"] for m in messages])
+        for msg, cards in zip(messages, hydrated_lists):
+            msg["cards"] = cards
+
+        next_before_id = entries[0][0] if (has_more and entries) else None
 
     return {
+        "mode": "full",
         "summary": session["summary"],
         "compaction_count": session["compaction_count"],
         "context_tokens": context_tokens,
         "context_limit": context_limit,
         "updated_at": session["updated_at"],
-        "messages": timeline[-80:],
+        "messages": messages,
+        "has_more": has_more,
+        "next_before_id": next_before_id,
+    }
+
+
+def get_session_delta(
+    db_path: str,
+    user_id: str,
+    username: str,
+    since_id: int,
+    *,
+    known_compaction_count: int | None = None,
+    active_ledger_id: str | None = None,
+    limit: int = 30,
+) -> dict[str, Any]:
+    """轻量增量同步：无新消息时仅回传数百字节的元信息与卡片状态；结构变化时自动回退全量。"""
+    need_full = False
+    with db.transaction(db_path) as c:
+        session = _ensure_session_row(c, user_id)
+        context_limit = _user_context_limit(c, user_id)
+
+        if known_compaction_count is not None and int(session["compaction_count"]) != known_compaction_count:
+            need_full = True
+        else:
+            anchor = c.execute(
+                "SELECT id,role,compacted FROM agent_messages WHERE id=? AND user_id=?",
+                (since_id, user_id),
+            ).fetchone()
+            need_full = anchor is None
+
+        if not need_full:
+            new_rows = c.execute(
+                "SELECT id,role,content,tool_calls_json,tool_name,cards_json,compacted,created_at "
+                "FROM agent_messages WHERE user_id=? AND id>? ORDER BY id ASC LIMIT 61",
+                (user_id, since_id),
+            ).fetchall()
+            # 新增行数过多，或最末尾停在未收尾的工具调用链，统一回退全量以保证气泡归并绝对一致
+            if len(new_rows) > 60:
+                need_full = True
+            elif new_rows and (
+                new_rows[-1]["role"] == "tool"
+                or (new_rows[-1]["role"] == "assistant" and new_rows[-1]["tool_calls_json"])
+            ):
+                need_full = True
+            elif not new_rows:
+                # 若本地锚点本身是未完成工具链之前，确认最新原始行无悬空 tool
+                tail_row = c.execute(
+                    "SELECT role,tool_calls_json FROM agent_messages WHERE user_id=? ORDER BY id DESC LIMIT 1",
+                    (user_id,),
+                ).fetchone()
+                if tail_row and (
+                    tail_row["role"] == "tool"
+                    or (tail_row["role"] == "assistant" and tail_row["tool_calls_json"])
+                ):
+                    need_full = True
+
+        if not need_full:
+            entries = _build_timeline_entries(list(new_rows), is_latest_page=True) if new_rows else []
+            new_messages = [item[1] for item in entries]
+            if new_messages:
+                hydrated = _hydrate_cards_batch(c, user_id, [m["cards"] for m in new_messages])
+                for msg, cards in zip(new_messages, hydrated):
+                    msg["cards"] = cards
+                active_llm = _load_active_llm_messages(c, user_id)
+                system_prompt = _build_runtime_prompt(c, user_id, username, session["summary"])
+                context_tokens = _estimate_context_tokens(system_prompt, session, active_llm)
+            else:
+                context_tokens = int(session.get("last_prompt_tokens") or 0)
+
+            pending_map = {
+                r["id"]: {"status": r["status"], "resolved_at": r["resolved_at"]}
+                for r in c.execute(
+                    "SELECT id,status,resolved_at FROM agent_pending_actions "
+                    "WHERE user_id=? ORDER BY created_at DESC LIMIT 50",
+                    (user_id,),
+                )
+            }
+            # 仅检查近期聊天消息卡片里实际关联的流水 ID，避免每次回传全库作废流水列表
+            recent_card_rows = c.execute(
+                "SELECT cards_json FROM agent_messages "
+                "WHERE user_id=? AND cards_json IS NOT NULL AND cards_json<>'' "
+                "ORDER BY id DESC LIMIT 80",
+                (user_id,),
+            ).fetchall()
+            referenced_tx_ids: list[str] = []
+            for row in recent_card_rows:
+                try:
+                    parsed_cards = json.loads(row["cards_json"])
+                except Exception:
+                    continue
+                if not isinstance(parsed_cards, list):
+                    continue
+                for card in parsed_cards:
+                    if isinstance(card, dict) and card.get("type") == "transaction_recorded" and card.get("transaction_id"):
+                        referenced_tx_ids.append(str(card["transaction_id"]))
+
+            voided_tx_ids: list[str] = []
+            if referenced_tx_ids:
+                unique_tx_ids = list(dict.fromkeys(referenced_tx_ids))
+                slots = ",".join("?" for _ in unique_tx_ids)
+                voided_tx_ids = [
+                    r["id"]
+                    for r in c.execute(
+                        f"SELECT t.id FROM transactions t "
+                        f"JOIN ledgers l ON l.id = t.ledger_id "
+                        f"WHERE l.owner_user_id=? AND t.status='void' AND t.id IN ({slots})",
+                        [user_id, *unique_tx_ids],
+                    )
+                ]
+
+    if need_full:
+        return get_session_view(db_path, user_id, username, active_ledger_id, limit=limit)
+
+    return {
+        "mode": "delta",
+        "compaction_count": session["compaction_count"],
+        "context_tokens": context_tokens,
+        "context_limit": context_limit,
+        "updated_at": session["updated_at"],
+        "messages": new_messages,
+        "card_statuses": {
+            "pending_actions": pending_map,
+            "voided_tx_ids": voided_tx_ids,
+        },
     }
 
 

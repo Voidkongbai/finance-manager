@@ -1,7 +1,10 @@
 """严格Host/来源边界，财务与认证响应禁止缓存；从不信任转发来源头。"""
+import re
 from starlette.responses import JSONResponse
 
 from . import read_access, shortcut_access
+
+_IMMUTABLE_PRIVATE_IMAGE_PATH = re.compile(r"^/api/agent/messages/[0-9]+/images/[0-9]+$")
 
 
 class RequestSecurityMiddleware:
@@ -21,10 +24,15 @@ class RequestSecurityMiddleware:
         origin = next((value.decode('latin1') for name, value in headers if name == b'origin'), None)
         fetch_site = next((value.decode('latin1') for name, value in headers if name == b'sec-fetch-site'), None)
 
+        private_image = bool(_IMMUTABLE_PRIVATE_IMAGE_PATH.fullmatch(scope['path']))
+
         async def protected(message):
             if message['type'] == 'http.response.start' and api:
                 current = [(k,v) for k,v in message.get('headers', []) if k not in (b'cache-control',b'pragma',b'expires')]
-                message['headers'] = current + [(b'cache-control',b'no-store'),(b'pragma',b'no-cache'),(b'expires',b'0')]
+                if private_image and message.get('status') in (200, 304):
+                    message['headers'] = current + [(b'cache-control', b'private, max-age=31536000, immutable')]
+                else:
+                    message['headers'] = current + [(b'cache-control',b'no-store'),(b'pragma',b'no-cache'),(b'expires',b'0')]
             await send(message)
 
         if len(hosts) != 1 or hosts[0] not in allowed:

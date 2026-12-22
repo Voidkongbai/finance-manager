@@ -15,11 +15,52 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.openapi.docs import get_swagger_ui_html
 from starlette.concurrency import run_in_threadpool
+from starlette.middleware.gzip import GZipMiddleware
 from . import security
 from .request_security import RequestSecurityMiddleware
 
+
+class CachedStaticFiles(StaticFiles):
+    """为带内容哈希的前端构建产物提供强缓存，其余静态图标/清单提供适度缓存。"""
+
+    async def get_response(self, path: str, scope):
+        response = await super().get_response(path, scope)
+        if response.status_code in (200, 304):
+            norm = path.lstrip("/")
+            if norm.startswith("assets/"):
+                response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+            elif norm == "sw.js":
+                response.headers["Cache-Control"] = "no-cache"
+            elif not norm.lower().endswith(".html"):
+                response.headers["Cache-Control"] = "public, max-age=86400"
+            response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        return response
+
+
+class SelectiveGZipMiddleware:
+    """对文本/JSON/静态资源开启 GZip；跳过 SSE 流与已压缩二进制端点以避免缓冲或冗余压缩。"""
+
+    def __init__(self, app, minimum_size: int = 512, compresslevel: int = 6):
+        self.app = app
+        self.gzip = GZipMiddleware(app, minimum_size=minimum_size, compresslevel=compresslevel)
+
+    @staticmethod
+    def _should_skip(path: str) -> bool:
+        if path == "/api/agent/chat":
+            return True
+        if "/images/" in path and path.startswith("/api/agent/messages/"):
+            return True
+        if path.endswith(("/excel/export", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".ico", ".xlsx")):
+            return True
+        return False
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or self._should_skip(scope.get("path", "")):
+            return await self.app(scope, receive, send)
+        return await self.gzip(scope, receive, send)
+
 from . import accounts as funding_accounts
-from . import agent_api, asset_api, db, excel, read_api, recurring, service, shortcut_api
+from . import agent_api, agent_runtime, asset_api, db, excel, read_api, recurring, service, shortcut_api
 from .limits import BodyLimitMiddleware
 from .models import (
     AccountIn, CategoryIconIn, CategoryIn, DomainError, GlobalBalances, LedgerIn, RecurringBillCreated,
@@ -58,11 +99,12 @@ def create_app(database_path=None, mode=None, public_origin=None):
 
     app = FastAPI(title="Void 财务管理 API", version="0.2.0", lifespan=lifespan, docs_url=None, redoc_url=None,
                   description="独立用户、私有账本；金额为十进制字符串；日期为无时区记账日。")
+    app.add_middleware(SelectiveGZipMiddleware)
     app.add_middleware(BodyLimitMiddleware)
     app.add_middleware(RequestSecurityMiddleware, config=config)
     auth = [Depends(authorize)]
     static_path = Path(__file__).resolve().parent / "static"
-    app.mount("/static", StaticFiles(directory=static_path), name="static")
+    app.mount("/static", CachedStaticFiles(directory=static_path), name="static")
 
     @app.get("/", include_in_schema=False)
     def web_ui():
@@ -78,6 +120,21 @@ def create_app(database_path=None, mode=None, public_origin=None):
         if icon.is_file():
             return FileResponse(icon, media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
         return Response(status_code=204)
+
+    @app.get("/sw.js", include_in_schema=False)
+    def service_worker():
+        sw = static_path / "sw.js"
+        if sw.is_file():
+            return FileResponse(
+                sw,
+                media_type="application/javascript; charset=utf-8",
+                headers={
+                    "Cache-Control": "no-cache",
+                    "Service-Worker-Allowed": "/",
+                    "X-Content-Type-Options": "nosniff",
+                },
+            )
+        return Response(status_code=404)
 
 
     @app.get('/docs', include_in_schema=False)
@@ -107,6 +164,78 @@ def create_app(database_path=None, mode=None, public_origin=None):
     @app.get('/api/auth/session', dependencies=auth, tags=['登录'])
     def session(request: Request):
         return {'user': request.state.user, 'csrf_token': security.csrf(request.cookies[config.cookie])}
+
+    @app.get('/api/bootstrap', dependencies=auth, tags=['登录'])
+    def bootstrap(
+        request: Request,
+        ledger_id: str | None = None,
+        include_stats: bool = True,
+        include_agent: bool = False,
+        agent_since_id: int | None = Query(None, ge=1),
+        agent_compaction_count: int | None = Query(None, ge=0),
+    ):
+        """单次往返聚合启动数据（会话、账本、账户、分类、余额及可选统计/AI 会话），消除冷启动瀑布。"""
+        user = request.state.user
+        user_id = user['id']
+        with db.reading(path) as c:
+            user_ledgers = [
+                dict(r)
+                for r in c.execute(
+                    "SELECT * FROM ledgers WHERE owner_user_id=? ORDER BY created_at,id",
+                    (user_id,),
+                )
+            ]
+            valid_ids = {b["id"] for b in user_ledgers}
+            active_id = ledger_id if (ledger_id and ledger_id in valid_ids) else (user_ledgers[0]["id"] if user_ledgers else "")
+            if active_id:
+                ledger_accounts = funding_accounts.list_for_ledger(c, active_id)
+                ledger_categories = [
+                    dict(r)
+                    for r in c.execute("SELECT * FROM categories WHERE ledger_id=? ORDER BY external_key", (active_id,))
+                ]
+                balances_data = funding_accounts.balance_groups(c, user_id, None)
+                stats_data = service.statistics(c, active_id, None, None) if include_stats else None
+            else:
+                ledger_accounts = []
+                ledger_categories = []
+                balances_data = None
+                stats_data = None
+
+        agent_config = None
+        agent_session = None
+        if include_agent:
+            agent_config = agent_api.get_public_config(path, user_id)
+            if agent_since_id is not None:
+                agent_session = agent_runtime.get_session_delta(
+                    path,
+                    user_id,
+                    user["username"],
+                    agent_since_id,
+                    known_compaction_count=agent_compaction_count,
+                    active_ledger_id=active_id or None,
+                    limit=30,
+                )
+            else:
+                agent_session = agent_runtime.get_session_view(
+                    path,
+                    user_id,
+                    user["username"],
+                    active_id or None,
+                    limit=30,
+                )
+
+        return {
+            "user": user,
+            "csrf_token": security.csrf(request.cookies[config.cookie]),
+            "ledgers": user_ledgers,
+            "active_ledger_id": active_id,
+            "accounts": ledger_accounts,
+            "categories": ledger_categories,
+            "global_balances": balances_data,
+            "stats": stats_data,
+            "agent_config": agent_config,
+            "agent_session": agent_session,
+        }
 
     @app.post('/api/auth/logout', dependencies=auth, tags=['登录'])
     def logout(request: Request, response: Response):

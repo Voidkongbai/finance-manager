@@ -5,7 +5,8 @@ export type AgentImageMime = 'image/jpeg' | 'image/png' | 'image/webp' | 'image/
 
 export interface AgentImage {
   media_type: AgentImageMime
-  data: string
+  data?: string
+  url?: string
   name?: string
 }
 
@@ -84,13 +85,25 @@ export interface AgentMessage {
   error?: string
 }
 
+export interface AgentCardStatuses {
+  pending_actions: Record<
+    string,
+    { status: PendingActionCard['status']; resolved_at?: string | null }
+  >
+  voided_tx_ids: string[]
+}
+
 export interface AgentSessionView {
-  summary: string
+  mode?: 'full' | 'delta'
+  summary?: string
   compaction_count: number
   context_tokens: number
   context_limit: number
   updated_at: string | null
   messages: AgentMessage[]
+  has_more?: boolean
+  next_before_id?: number | null
+  card_statuses?: AgentCardStatuses
 }
 
 export interface AgentMemory {

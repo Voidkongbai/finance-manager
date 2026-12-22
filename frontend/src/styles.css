@@ -2931,6 +2931,35 @@ meter[data-color='expense']::-moz-meter-bar {
   background: var(--warning-tint);
   border-color: var(--warning-line);
 }
+.agent-sync-hint {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.app-update-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--brand-tint);
+  border: 1px solid var(--brand-line);
+  color: var(--ink);
+  font-size: 13px;
+}
+.app-update-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.app-update-btn {
+  min-height: 30px;
+  padding: 4px 12px;
+  font-size: 12px;
+}
 .agent-tool-btn {
   min-height: 30px;
   padding: 3px 8px;
@@ -2979,6 +3008,17 @@ meter[data-color='expense']::-moz-meter-bar {
 .agent-center-hint {
   margin: auto;
   text-align: center;
+}
+.agent-load-more {
+  display: flex;
+  justify-content: center;
+  margin-bottom: 2px;
+}
+.agent-load-more-btn {
+  padding: 5px 14px;
+  border-radius: 999px;
+  font-size: 12px;
+  line-height: 1.4;
 }
 .agent-empty {
   margin: 8px auto auto;

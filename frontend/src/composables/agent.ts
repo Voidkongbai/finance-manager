@@ -1,7 +1,14 @@
 import { reactive } from 'vue'
 import { readable, request, streamSsePost } from '../api/client'
-import { onIdentityReset } from './auth'
+import {
+  auth,
+  onBootstrapApplied,
+  onCacheHydrate,
+  onIdentityReset,
+  waitForServerSession,
+} from './auth'
 import { ledger, loadBooks, refresh } from './ledger'
+import { type AgentSnapshot, readAgentSnapshot, saveAgentSnapshot } from '../utils/local-cache'
 import type {
   AgentCard,
   AgentConfig,
@@ -18,6 +25,10 @@ import type {
 export const agent = reactive({
   loaded: false,
   loading: false,
+  syncing: false,
+  loadingMore: false,
+  hasMore: false,
+  nextBeforeId: null as number | null,
   streaming: false,
   statusText: '',
   error: '',
@@ -40,12 +51,54 @@ export const agent = reactive({
 
 let streamController: AbortController | null = null
 let abortedByUser = false
+let hydratedFromCache = false
+
+function persistAgent(userId?: string) {
+  const uid = userId || auth.user?.id
+  if (!uid) return
+  void saveAgentSnapshot(uid, {
+    config: agent.config,
+    summary: agent.summary,
+    compactionCount: agent.compactionCount,
+    contextTokens: agent.contextTokens,
+    contextLimit: agent.contextLimit,
+    messages: agent.messages,
+    hasMore: agent.hasMore,
+    nextBeforeId: agent.nextBeforeId,
+  })
+}
+
+function lastServerMessageId(): number | null {
+  for (let i = agent.messages.length - 1; i >= 0; i--) {
+    const id = agent.messages[i].id
+    if (typeof id === 'number' && Number.isInteger(id) && id > 0) return id
+  }
+  return null
+}
+
+function applyAgentSnapshot(snap: AgentSnapshot) {
+  if (snap.config) agent.config = snap.config
+  agent.summary = snap.summary
+  agent.compactionCount = snap.compactionCount
+  agent.contextTokens = snap.contextTokens
+  agent.contextLimit = snap.contextLimit || 200000
+  agent.messages = snap.messages
+  agent.hasMore = Boolean(snap.hasMore)
+  agent.nextBeforeId = snap.nextBeforeId ?? null
+  agent.loaded = true
+  hydratedFromCache = true
+}
 
 export function resetAgentState() {
   streamController?.abort()
   streamController = null
+  hydratedFromCache = false
   agent.loaded = false
   agent.loading = false
+  agent.syncing = false
+  agent.loadingMore = false
+  agent.hasMore = false
+  agent.nextBeforeId = null
   agent.streaming = false
   agent.statusText = ''
   agent.error = ''
@@ -64,6 +117,26 @@ export function resetAgentState() {
 }
 
 onIdentityReset(resetAgentState)
+
+onCacheHydrate(({ agent: snap }) => {
+  if (!snap) return
+  applyAgentSnapshot(snap)
+})
+
+onBootstrapApplied((payload) => {
+  if (!payload.agent_config && !payload.agent_session) return
+  if (payload.agent_config) {
+    agent.config = payload.agent_config
+  }
+  if (payload.agent_session) {
+    applySessionResponse(payload.agent_session)
+  }
+  agent.loaded = true
+  agent.loading = false
+  agent.syncing = false
+  hydratedFromCache = false
+  persistAgent(payload.user.id)
+})
 
 export function formatTokenCount(tokens: number): string {
   if (tokens >= 1000) return `${(tokens / 1000).toFixed(1)}k`
@@ -87,32 +160,126 @@ async function syncLedgerAfterMutation() {
 }
 
 export async function loadAgent(force = false) {
-  if (agent.loading) return
-  if (agent.loaded && !force) return
-  agent.loading = true
+  if (agent.loading || agent.syncing) return
+  if (!force && auth.syncing && auth.bootstrapIncludesAgent) {
+    await waitForServerSession()
+    if (agent.loaded && !hydratedFromCache) return
+  }
+  if (agent.loaded && !hydratedFromCache && !force) return
+
+  // 首次进入 AI 助手且已登录时，优先尝试从本地 IndexedDB 0ms 秒开展示
+  const uid = auth.user?.id
+  if (!force && !agent.loaded && uid) {
+    const snap = await readAgentSnapshot(uid)
+    if (snap && !agent.loaded) {
+      applyAgentSnapshot(snap)
+    }
+  }
+
+  const useDelta = !force && hydratedFromCache && agent.messages.length > 0
+  const sinceId = useDelta ? lastServerMessageId() : null
+  const background = agent.loaded && agent.messages.length > 0 && !force
+
+  if (background) agent.syncing = true
+  else agent.loading = true
   agent.error = ''
   try {
-    const qs = ledger.id ? `?active_ledger_id=${encodeURIComponent(ledger.id)}` : ''
+    const params = new URLSearchParams()
+    if (ledger.id) params.set('active_ledger_id', ledger.id)
+    if (sinceId !== null) {
+      params.set('since_id', String(sinceId))
+      params.set('known_compaction_count', String(agent.compactionCount))
+    }
+    const qs = params.toString() ? `?${params.toString()}` : ''
     const [cfg, session] = await Promise.all([
       request<AgentConfig>('/api/agent/config'),
       request<AgentSessionView>(`/api/agent/session${qs}`),
     ])
     agent.config = cfg
-    applySession(session)
+    applySessionResponse(session)
     agent.loaded = true
+    hydratedFromCache = false
+    persistAgent(uid)
   } catch (e) {
-    agent.error = readable(e)
+    if (!background) agent.error = readable(e)
   } finally {
     agent.loading = false
+    agent.syncing = false
   }
 }
 
 function applySession(session: AgentSessionView) {
-  agent.summary = session.summary
+  agent.summary = session.summary ?? ''
   agent.compactionCount = session.compaction_count
   agent.contextTokens = session.context_tokens
   agent.contextLimit = session.context_limit || 200000
   agent.messages = session.messages
+  agent.hasMore = Boolean(session.has_more)
+  agent.nextBeforeId = session.next_before_id ?? null
+}
+
+function applySessionResponse(session: AgentSessionView) {
+  if (session.mode !== 'delta') {
+    applySession(session)
+    return
+  }
+  if (typeof session.summary === 'string') agent.summary = session.summary
+  agent.compactionCount = session.compaction_count
+  if (session.context_tokens > 0) agent.contextTokens = session.context_tokens
+  agent.contextLimit = session.context_limit || 200000
+
+  if (session.messages.length) {
+    const existingIds = new Set(agent.messages.map((m) => String(m.id)))
+    for (const msg of session.messages) {
+      if (!existingIds.has(String(msg.id))) {
+        agent.messages.push(msg)
+        existingIds.add(String(msg.id))
+      }
+    }
+  }
+
+  const statuses = session.card_statuses
+  if (statuses) {
+    const voidedSet = new Set(statuses.voided_tx_ids || [])
+    const pendingMap = statuses.pending_actions || {}
+    for (const msg of agent.messages) {
+      for (const card of msg.cards) {
+        if (card.type === 'pending_action' && pendingMap[card.action_id]) {
+          card.status = pendingMap[card.action_id].status
+          card.resolved_at = pendingMap[card.action_id].resolved_at ?? card.resolved_at
+        } else if (card.type === 'transaction_recorded' && voidedSet.has(card.transaction_id)) {
+          card.status = 'void'
+        }
+      }
+    }
+  }
+}
+
+export async function loadOlderMessages(): Promise<boolean> {
+  if (agent.loadingMore || !agent.hasMore || !agent.nextBeforeId) return false
+  agent.loadingMore = true
+  agent.error = ''
+  try {
+    const params = new URLSearchParams({
+      before_id: String(agent.nextBeforeId),
+      limit: '30',
+    })
+    if (ledger.id) params.set('active_ledger_id', ledger.id)
+    const older = await request<AgentSessionView>(`/api/agent/session?${params.toString()}`)
+    const existingIds = new Set(agent.messages.map((m) => String(m.id)))
+    const fresh = older.messages.filter((m) => !existingIds.has(String(m.id)))
+    if (fresh.length) {
+      agent.messages = [...fresh, ...agent.messages]
+    }
+    agent.hasMore = Boolean(older.has_more)
+    agent.nextBeforeId = older.next_before_id ?? null
+    return fresh.length > 0
+  } catch (e) {
+    agent.error = readable(e)
+    return false
+  } finally {
+    agent.loadingMore = false
+  }
 }
 
 export async function loadMemories() {
@@ -157,6 +324,7 @@ export async function saveConfig(payload: {
   })
   agent.config = updated
   agent.contextLimit = updated.context_limit || 200000
+  persistAgent()
   return updated
 }
 
@@ -248,7 +416,7 @@ async function runChatTurn(
       '/api/agent/chat',
       {
         message: userMsg.content,
-        images: retryLast ? [] : userMsg.images || [],
+        images: retryLast ? [] : (userMsg.images || []).filter((img) => Boolean(img.data)),
         active_ledger_id: ledger.id || null,
         retry_last: retryLast,
       },
@@ -257,6 +425,12 @@ async function runChatTurn(
         if (type === 'user_saved' && evt.id) {
           userMsg.id = evt.id as number
           if (evt.created_at) userMsg.created_at = String(evt.created_at)
+          if (userMsg.images?.length) {
+            userMsg.images = userMsg.images.map((img, idx) => ({
+              ...img,
+              url: `/api/agent/messages/${evt.id}/images/${idx}`,
+            }))
+          }
         } else if (type === 'status') {
           agent.statusText = String(evt.text || '')
         } else if (type === 'compacted') {
@@ -330,6 +504,7 @@ async function runChatTurn(
     agent.statusText = ''
     streamController = null
     abortedByUser = false
+    persistAgent()
     if (mutated) await syncLedgerAfterMutation()
   }
 }
@@ -394,6 +569,7 @@ export async function confirmPendingAction(actionId: string) {
       }
     }
     agent.notice = '已确认并写入账本。'
+    persistAgent()
     await syncLedgerAfterMutation()
   } catch (e) {
     agent.error = readable(e)
@@ -416,6 +592,7 @@ export async function cancelPendingAction(actionId: string) {
       }
     }
     agent.notice = '已取消该待确认操作。'
+    persistAgent()
   } catch (e) {
     agent.error = readable(e)
   } finally {
@@ -440,6 +617,7 @@ export async function undoRecordedTransaction(ledgerId: string, transactionId: s
       }
     }
     agent.notice = '已撤销（作废）该笔流水。'
+    persistAgent()
     await syncLedgerAfterMutation()
   } catch (e) {
     agent.error = readable(e)
@@ -478,6 +656,9 @@ export async function resetConversation() {
   agent.compactionCount = 0
   agent.contextTokens = 0
   agent.messages = []
+  agent.hasMore = false
+  agent.nextBeforeId = null
+  persistAgent()
   agent.notice = '已清空单会话历史（长期记忆与配置已保留）。'
 }
 

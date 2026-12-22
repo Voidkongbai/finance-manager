@@ -10,6 +10,18 @@ export interface Session {
   user: User
   csrf_token: string
 }
+export interface BootstrapPayload {
+  user: User
+  csrf_token: string
+  ledgers: Ledger[]
+  active_ledger_id: string
+  accounts: Account[]
+  categories: Category[]
+  global_balances: GlobalBalances | null
+  stats: Statistics | null
+  agent_config: import('./agent').AgentConfig | null
+  agent_session: import('./agent').AgentSessionView | null
+}
 export interface Ledger {
   id: string
   name: string

@@ -72,7 +72,7 @@ export const router = createRouter({
   ],
 })
 router.beforeEach(async (to, from) => {
-  await ensureSession()
+  await ensureSession(to.path)
   if (ledger.writing && from.fullPath !== to.fullPath) return false
   if (!auth.user && to.path !== '/login') return '/login'
   if (auth.user && to.path === '/login') return '/'

@@ -897,12 +897,46 @@ def test_agent_image_upload_multimodal_skill_and_retry(tmp_path, monkeypatch):
         assert any(e["type"] == "error" for e in ev1)
         assert len(calls[0][0]["images"]) == 1
 
-        # 刷新会话可见已上传图片
+        # 刷新会话可见已上传图片元数据与独立 URL（不再内联 Base64）
         sess1 = client.get("/api/agent/session").json()
         assert len(sess1["messages"]) == 1
         assert sess1["messages"][0]["role"] == "user"
         assert len(sess1["messages"][0]["images"]) == 1
-        assert sess1["messages"][0]["images"][0]["media_type"] == "image/png"
+        img_meta = sess1["messages"][0]["images"][0]
+        assert img_meta["media_type"] == "image/png"
+        assert img_meta["name"] == "wechat.png"
+        assert "data" not in img_meta
+        img_url = img_meta["url"]
+        assert img_url == f"/api/agent/messages/{sess1['messages'][0]['id']}/images/0"
+
+        # 独立图片端点返回原始 PNG 且仅允许浏览器私有永久缓存（禁止 CDN 缓存）
+        img_resp = client.get(img_url)
+        assert img_resp.status_code == 200
+        assert img_resp.headers["content-type"] == "image/png"
+        assert img_resp.headers["cache-control"] == "private, max-age=31536000, immutable"
+        assert img_resp.headers["x-content-type-options"] == "nosniff"
+        assert img_resp.content == base64.b64decode(png_b64)
+
+        # 越界索引返回 404 且严格 no-store
+        bad_idx = client.get(f"/api/agent/messages/{sess1['messages'][0]['id']}/images/9")
+        assert bad_idx.status_code == 404
+        assert bad_idx.headers["cache-control"] == "no-store"
+
+        # 其他用户无法访问该图片
+        other_pw = secrets.token_urlsafe(18)
+        security.create_user(path, "img_other", other_pw)
+        with TestClient(
+            create_app(database_path=path),
+            base_url="http://127.0.0.1:8000",
+        ) as other_client:
+            # 未登录 401 且 no-store
+            unauth = other_client.get(img_url)
+            assert unauth.status_code == 401
+            assert unauth.headers["cache-control"] == "no-store"
+            _sign_in(other_client, "img_other", other_pw)
+            forbidden = other_client.get(img_url)
+            assert forbidden.status_code == 404
+            assert forbidden.headers["cache-control"] == "no-store"
 
         # 重试时不传 images，后端自动复用已保存图片
         r2 = client.post(
@@ -1178,3 +1212,236 @@ def test_agent_auto_fills_minute_time_for_today_and_reconcile(tmp_path):
         rec_time = r_rec["transaction"]["occurred_time"]
         assert rec_time and re.fullmatch(r"\d{2}:\d{2}", rec_time)
         assert cards_rec[0]["occurred_time"] == rec_time
+
+
+def test_agent_session_pagination_static_cache_and_gzip(tmp_path):
+    """验证会话分页不腰斩工具链、静态资源强缓存头与选择性 GZip。"""
+    from pathlib import Path
+
+    path, client = _make_client(tmp_path, name="phase1_cache.db")
+    with client:
+        data = _seed_user_ledger(path, client, "cache_user")
+        uid = data["user_id"]
+
+        # 写入 8 轮对话（含 tool_calls + tool + assistant），共 16 个可见气泡
+        with db.transaction(path) as c:
+            ts = db.now()
+            for idx in range(1, 9):
+                c.execute(
+                    "INSERT INTO agent_messages(user_id,role,content,token_estimate,compacted,created_at) VALUES(?,?,?,?,0,?)",
+                    (uid, "user", f"第 {idx} 轮问题 " + ("内容" * 20), 20, ts),
+                )
+                c.execute(
+                    "INSERT INTO agent_messages(user_id,role,content,tool_calls_json,token_estimate,compacted,created_at) VALUES(?,?,?,?,?,0,?)",
+                    (
+                        uid,
+                        "assistant",
+                        "",
+                        json.dumps([{"id": f"call_{idx}", "name": "search_transactions", "arguments": "{}"}]),
+                        10,
+                        ts,
+                    ),
+                )
+                c.execute(
+                    "INSERT INTO agent_messages(user_id,role,content,tool_call_id,tool_name,token_estimate,compacted,created_at) VALUES(?,?,?,?,?,?,0,?)",
+                    (uid, "tool", json.dumps({"items": []}), f"call_{idx}", "search_transactions", 10, ts),
+                )
+                c.execute(
+                    "INSERT INTO agent_messages(user_id,role,content,token_estimate,compacted,created_at) VALUES(?,?,?,?,0,?)",
+                    (uid, "assistant", f"第 {idx} 轮回复 " + ("详细说明" * 25), 30, ts),
+                )
+
+        # 1. 首屏分页 limit=6 -> 最近 6 个气泡（第 6、7、8 轮）且每条 assistant 完整带 tool_steps
+        p1_resp = client.get("/api/agent/session?limit=6", headers={"Accept-Encoding": "gzip"})
+        assert p1_resp.status_code == 200
+        assert p1_resp.headers["cache-control"] == "no-store"
+        assert p1_resp.headers.get("content-encoding") == "gzip"
+        p1 = p1_resp.json()
+        assert len(p1["messages"]) == 6
+        assert p1["has_more"] is True
+        assert isinstance(p1["next_before_id"], int)
+        assert p1["messages"][0]["content"].startswith("第 6 轮问题")
+        assert p1["messages"][1]["tool_steps"][0]["name"] == "search_transactions"
+
+        # 2. 向上翻页直到起点：所有 16 条消息完整拼接，无重复无遗漏，且工具链不腰斩
+        collected = list(p1["messages"])
+        cursor = p1["next_before_id"]
+        has_more = p1["has_more"]
+        while has_more:
+            page = client.get(f"/api/agent/session?limit=6&before_id={cursor}").json()
+            collected = page["messages"] + collected
+            has_more = page["has_more"]
+            cursor = page["next_before_id"]
+
+        assert len(collected) == 16
+        assert len({m["id"] for m in collected}) == 16
+        assert collected[0]["content"].startswith("第 1 轮问题")
+        assert collected[-1]["content"].startswith("第 8 轮回复")
+        assistants = [m for m in collected if m["role"] == "assistant"]
+        assert len(assistants) == 8
+        assert all(len(m["tool_steps"]) == 1 for m in assistants)
+
+        # 3. 静态资源缓存头：带哈希 assets 永久强缓存，图标 1 天缓存
+        static_dir = Path(db.__file__).resolve().parent / "static"
+        if (static_dir / "favicon.svg").is_file():
+            fav = client.get("/static/favicon.svg")
+            assert fav.status_code == 200
+            assert fav.headers["cache-control"] == "public, max-age=86400"
+            assert fav.headers["x-content-type-options"] == "nosniff"
+        assets_dir = static_dir / "assets"
+        if assets_dir.is_dir():
+            asset_files = sorted(p.name for p in assets_dir.iterdir() if p.is_file() and p.suffix in (".js", ".css"))
+            if asset_files:
+                asset = client.get(f"/static/assets/{asset_files[0]}")
+                assert asset.status_code == 200
+                assert asset.headers["cache-control"] == "public, max-age=31536000, immutable"
+        if (static_dir / "sw.js").is_file():
+            sw = client.get("/sw.js")
+            assert sw.status_code == 200
+            assert "javascript" in sw.headers["content-type"]
+            assert sw.headers["cache-control"] == "no-cache"
+            assert sw.headers["service-worker-allowed"] == "/"
+            assert sw.headers["x-content-type-options"] == "nosniff"
+            assert "pathname.startsWith('/api/')" in sw.text
+            sw_static = client.get("/static/sw.js")
+            assert sw_static.status_code == 200
+            assert sw_static.headers["cache-control"] == "no-cache"
+
+
+def test_bootstrap_and_agent_session_delta_sync(tmp_path):
+    """验证 /api/bootstrap 单次聚合启动、安全缓存头及 AI 会话增量同步与自动回退全量。"""
+    path, client = _make_client(tmp_path, name="phase2_bootstrap.db")
+    with client:
+        # 未登录访问 bootstrap 必须返回 401 且 no-store
+        unauth = client.get("/api/bootstrap")
+        assert unauth.status_code == 401
+        assert unauth.headers["cache-control"] == "no-store"
+
+        seeded = _seed_user_ledger(path, client, "boot_user")
+        uid = seeded["user_id"]
+        lid = seeded["ledger"]["id"]
+        h = seeded["headers"]
+        acc_id = seeded["account"]["id"]
+        cat_id = seeded["exp_cat"]["id"]
+
+        # 记录一笔流水用于测试卡片撤销同步
+        tx_res = client.post(
+            f"/api/ledgers/{lid}/transactions",
+            json={
+                "external_key": "boot-tx-1",
+                "kind": "expense",
+                "date": "2026-12-22",
+                "amount": "18.50",
+                "source_account_id": acc_id,
+                "category_id": cat_id,
+                "memo": "午饭",
+            },
+            headers=h,
+        )
+        assert tx_res.status_code == 200
+        tx_id = tx_res.json()["item"]["id"]
+
+        # 写入初始 AI 消息（含已入账卡片）
+        with db.transaction(path) as c:
+            ts = db.now()
+            c.execute(
+                "INSERT INTO agent_messages(user_id,role,content,token_estimate,compacted,created_at) VALUES(?,?,?,?,0,?)",
+                (uid, "user", "零钱通午饭18.5元", 10, ts),
+            )
+            cur = c.execute(
+                "INSERT INTO agent_messages(user_id,role,content,cards_json,token_estimate,compacted,created_at) VALUES(?,?,?,?,?,0,?)",
+                (
+                    uid,
+                    "assistant",
+                    "已记录午饭支出。",
+                    json.dumps(
+                        [
+                            {
+                                "type": "transaction_recorded",
+                                "ledger_id": lid,
+                                "ledger_name": "日常账本",
+                                "currency": "CNY",
+                                "transaction_id": tx_id,
+                                "kind": "expense",
+                                "kind_label": "支出",
+                                "date": "2026-12-22",
+                                "amount": "18.50",
+                                "category_name": "餐饮",
+                                "account_text": "零钱通",
+                                "memo": "午饭",
+                                "status": "active",
+                            }
+                        ]
+                    ),
+                    20,
+                    ts,
+                ),
+            )
+            first_assistant_id = int(cur.lastrowid)
+
+        # 1. 普通首页 bootstrap（含 stats，不含 agent），严格 no-store
+        boot_home = client.get("/api/bootstrap")
+        assert boot_home.status_code == 200
+        assert boot_home.headers["cache-control"] == "no-store"
+        bh = boot_home.json()
+        assert bh["user"]["username"] == "boot_user"
+        assert bh["csrf_token"]
+        assert bh["active_ledger_id"] == lid
+        assert len(bh["ledgers"]) == 1
+        assert len(bh["accounts"]) >= 1
+        assert bh["global_balances"] is not None
+        assert bh["stats"] is not None
+        assert bh["agent_config"] is None
+        assert bh["agent_session"] is None
+
+        # 2. 直接进入 /agent 的 bootstrap：不含 stats，一次性带回 agent_config 与 agent_session
+        boot_agent = client.get("/api/bootstrap?include_stats=0&include_agent=1").json()
+        assert boot_agent["stats"] is None
+        assert boot_agent["agent_config"] is not None
+        assert boot_agent["agent_session"]["mode"] == "full"
+        assert len(boot_agent["agent_session"]["messages"]) == 2
+        assert boot_agent["agent_session"]["messages"][1]["id"] == first_assistant_id
+
+        # 3. 无新消息时增量拉取：mode=delta, messages=[]
+        delta0 = client.get(
+            f"/api/agent/session?since_id={first_assistant_id}&known_compaction_count=0"
+        ).json()
+        assert delta0["mode"] == "delta"
+        assert delta0["messages"] == []
+        assert tx_id not in delta0["card_statuses"]["voided_tx_ids"]
+
+        # 4. 外部作废该笔流水 + 快捷指令追加一条新回复，再走 bootstrap 增量拉取
+        void_res = client.post(
+            f"/api/ledgers/{lid}/transactions/{tx_id}/void",
+            json={"reason": "测试作废"},
+            headers=h,
+        )
+        assert void_res.status_code == 200
+        with db.transaction(path) as c:
+            c.execute(
+                "INSERT INTO agent_messages(user_id,role,content,token_estimate,compacted,created_at) VALUES(?,?,?,?,0,?)",
+                (uid, "assistant", "快捷指令新增一条记账卡片。", 12, db.now()),
+            )
+
+        boot_delta = client.get(
+            f"/api/bootstrap?include_stats=0&include_agent=1&agent_since_id={first_assistant_id}&agent_compaction_count=0"
+        ).json()
+        sess_delta = boot_delta["agent_session"]
+        assert sess_delta["mode"] == "delta"
+        assert len(sess_delta["messages"]) == 1
+        assert "快捷指令新增" in sess_delta["messages"][0]["content"]
+        assert tx_id in sess_delta["card_statuses"]["voided_tx_ids"]
+
+        # 5. known_compaction_count 不一致或 session 被 reset 后自动回退 mode=full
+        fallback_compact = client.get(
+            f"/api/agent/session?since_id={first_assistant_id}&known_compaction_count=99"
+        ).json()
+        assert fallback_compact["mode"] == "full"
+        assert len(fallback_compact["messages"]) == 3
+
+        assert client.post("/api/agent/session/reset", headers=h).status_code == 200
+        fallback_reset = client.get(
+            f"/api/agent/session?since_id={first_assistant_id}&known_compaction_count=0"
+        ).json()
+        assert fallback_reset["mode"] == "full"
+        assert fallback_reset["messages"] == []

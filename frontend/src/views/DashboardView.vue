@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { auth } from '../composables/auth'
 import { bookRequest, currentBook, ledger } from '../composables/ledger'
 import { readable } from '../api/client'
 import type { Page, Transaction } from '../types'
 import { dateKey, money } from '../utils/finance'
+import { readDashboardSnapshot, saveDashboardSnapshot } from '../utils/local-cache'
 import AlertMessage from '../components/AlertMessage.vue'
 import EntryList from '../components/EntryList.vue'
 
@@ -35,10 +37,27 @@ function currentMonthRange(): [string, string] {
 
 async function load() {
   const mine = ++version
-  busy.value = true
   error.value = ''
+  const [startDate, endDate] = currentMonthRange()
+  const monthKey = startDate.slice(0, 7)
+  const uid = auth.user?.id
+  const ledgerId = ledger.id
+
+  let usedCache = false
+  if (uid && ledgerId) {
+    const cached = await readDashboardSnapshot(uid, ledgerId)
+    if (mine !== version) return
+    if (cached && cached.monthKey === monthKey) {
+      entries.value = cached.items
+      total.value = cached.total
+      fallbackRecent.value = cached.fallbackRecent
+      loaded.value = true
+      usedCache = true
+    }
+  }
+
+  busy.value = !usedCache
   try {
-    const [startDate, endDate] = currentMonthRange()
     const query = new URLSearchParams({
       start_date: startDate,
       end_date: endDate,
@@ -62,8 +81,16 @@ async function load() {
       total.value = recentResult.total
     }
     loaded.value = true
+    if (uid && ledgerId) {
+      void saveDashboardSnapshot(uid, ledgerId, {
+        monthKey,
+        items: entries.value,
+        total: total.value,
+        fallbackRecent: fallbackRecent.value,
+      })
+    }
   } catch (e) {
-    if (mine === version) error.value = readable(e)
+    if (mine === version && !usedCache) error.value = readable(e)
   } finally {
     if (mine === version) busy.value = false
   }

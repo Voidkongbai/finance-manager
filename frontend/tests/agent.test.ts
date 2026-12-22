@@ -682,4 +682,120 @@ describe('Agent Markdown 与交互卡片', () => {
     expect(modalWrapper.text()).toContain('已启用 · Exa MCP（免 Key）')
     vi.unstubAllGlobals()
   })
+
+  it('支持 URL 懒加载图片与点击顶部按钮向上分页加载更早消息', async () => {
+    resetAgentState()
+    const requestedUrls: string[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input)
+        requestedUrls.push(url)
+        if (url.includes('/api/agent/config')) {
+          return new Response(
+            JSON.stringify({
+              configured: true,
+              env_ready: true,
+              config_error: '',
+              base_url: 'https://api.example.com/v1',
+              api_format: 'openai',
+              model: 'test-model',
+              default_model: 'test-model',
+              has_key: true,
+              key_hint: 'sk-••••1234',
+              use_proxy: false,
+              write_mode: 'smart',
+              context_limit: 200000,
+              allow_local_llm: false,
+              proxy_default: null,
+              updated_at: null,
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          )
+        }
+        if (url.includes('before_id=10')) {
+          return new Response(
+            JSON.stringify({
+              summary: '',
+              compaction_count: 0,
+              context_tokens: 1000,
+              context_limit: 200000,
+              updated_at: null,
+              has_more: false,
+              next_before_id: null,
+              messages: [
+                {
+                  id: 1,
+                  role: 'user',
+                  content: '更早的历史提问',
+                  images: [],
+                  tool_steps: [],
+                  cards: [],
+                  created_at: '2026-12-20T08:00:00Z',
+                },
+              ],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          )
+        }
+        return new Response(
+          JSON.stringify({
+            summary: '',
+            compaction_count: 0,
+            context_tokens: 1000,
+            context_limit: 200000,
+            updated_at: null,
+            has_more: true,
+            next_before_id: 10,
+            messages: [
+              {
+                id: 10,
+                role: 'user',
+                content: '最新带图消息',
+                images: [
+                  {
+                    media_type: 'image/png',
+                    name: 'bill.png',
+                    url: '/api/agent/messages/10/images/0',
+                  },
+                ],
+                tool_steps: [],
+                cards: [],
+                created_at: '2026-12-22T08:00:00Z',
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }),
+    )
+
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/', component: { template: '<div />' } },
+        { path: '/agent', component: { template: '<div />' } },
+      ],
+    })
+    await router.push('/agent')
+    await router.isReady()
+
+    const wrapper = mount(AgentChat, { global: { plugins: [router] } })
+    await vi.waitFor(() => expect(wrapper.text()).toContain('最新带图消息'))
+
+    const img = wrapper.find('.agent-msg-image-btn img')
+    expect(img.exists()).toBe(true)
+    expect(img.attributes('src')).toBe('/api/agent/messages/10/images/0')
+    expect(img.attributes('loading')).toBe('lazy')
+
+    const loadMoreBtn = wrapper.find('.agent-load-more-btn')
+    expect(loadMoreBtn.exists()).toBe(true)
+    await loadMoreBtn.trigger('click')
+
+    await vi.waitFor(() => expect(wrapper.text()).toContain('更早的历史提问'))
+    expect(requestedUrls.some((u) => u.includes('/api/agent/session?before_id=10'))).toBe(true)
+    expect(agent.messages.map((m) => m.id)).toEqual([1, 10])
+    expect(wrapper.find('.agent-load-more-btn').exists()).toBe(false)
+    vi.unstubAllGlobals()
+  })
 })

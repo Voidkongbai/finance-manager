@@ -7,8 +7,8 @@ import re
 from typing import Literal
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, Request
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, Depends, Query, Request
+from fastapi.responses import Response, StreamingResponse
 from pydantic import Field, field_validator
 from starlette.concurrency import run_in_threadpool
 
@@ -66,45 +66,57 @@ def _format_sse(payload: dict) -> str:
     return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
 
 
+def _get_config_row_from_db(path: str, user_id: str) -> dict | None:
+    with db.reading(path) as c:
+        row = c.execute("SELECT * FROM agent_configs WHERE user_id=?", (user_id,)).fetchone()
+        return dict(row) if row else None
+
+
+def build_public_config(row: dict | None) -> dict:
+    env_cfg = agent_crypto.load_server_llm_defaults()
+    web_cfg = agent_crypto.load_web_search_settings()
+    default_model = str(env_cfg["model"] or "")
+    custom_model = str(row["model"] or "").strip() if row else ""
+    effective_model = custom_model or default_model
+    use_proxy = bool(env_cfg["use_proxy"])
+    return {
+        "configured": bool(env_cfg["available"] and effective_model),
+        "env_ready": bool(env_cfg["available"]),
+        "config_error": str(env_cfg["error"] or ""),
+        "base_url": str(env_cfg["base_url"] or ""),
+        "api_format": str(env_cfg["api_format"] or "auto"),
+        "model": effective_model,
+        "default_model": default_model,
+        "has_key": bool(env_cfg["has_key"]),
+        "key_hint": str(env_cfg["key_hint"] or ""),
+        "use_proxy": use_proxy,
+        "write_mode": str(row["write_mode"]) if (row and row["write_mode"]) else "smart",
+        "context_limit": int(row["context_limit"] or agent_runtime.CONTEXT_LIMIT_TOKENS)
+        if row
+        else agent_runtime.CONTEXT_LIMIT_TOKENS,
+        "allow_local_llm": agent_crypto.allow_local_llm(),
+        "proxy_default": agent_crypto.resolve_proxy_url(True),
+        "web_search_enabled": bool(web_cfg["enabled"]),
+        "web_search_provider": str(web_cfg["provider"]),
+        "web_search_has_key": bool(web_cfg["has_key"]),
+        "web_search_key_hint": str(web_cfg["key_hint"] or ""),
+        "web_search_error": str(web_cfg["error"] or ""),
+        "updated_at": row["updated_at"] if row else None,
+    }
+
+
+def get_public_config(path: str, user_id: str) -> dict:
+    return build_public_config(_get_config_row_from_db(path, user_id))
+
+
 def router(path: str, authorize):
     api = APIRouter(prefix="/api/agent", tags=["AI 助手"], dependencies=[Depends(authorize)])
 
     def _get_config_row(user_id: str):
-        with db.reading(path) as c:
-            row = c.execute("SELECT * FROM agent_configs WHERE user_id=?", (user_id,)).fetchone()
-            return dict(row) if row else None
+        return _get_config_row_from_db(path, user_id)
 
     def _public_config(row: dict | None) -> dict:
-        env_cfg = agent_crypto.load_server_llm_defaults()
-        web_cfg = agent_crypto.load_web_search_settings()
-        default_model = str(env_cfg["model"] or "")
-        custom_model = str(row["model"] or "").strip() if row else ""
-        effective_model = custom_model or default_model
-        use_proxy = bool(env_cfg["use_proxy"])
-        return {
-            "configured": bool(env_cfg["available"] and effective_model),
-            "env_ready": bool(env_cfg["available"]),
-            "config_error": str(env_cfg["error"] or ""),
-            "base_url": str(env_cfg["base_url"] or ""),
-            "api_format": str(env_cfg["api_format"] or "auto"),
-            "model": effective_model,
-            "default_model": default_model,
-            "has_key": bool(env_cfg["has_key"]),
-            "key_hint": str(env_cfg["key_hint"] or ""),
-            "use_proxy": use_proxy,
-            "write_mode": str(row["write_mode"]) if (row and row["write_mode"]) else "smart",
-            "context_limit": int(row["context_limit"] or agent_runtime.CONTEXT_LIMIT_TOKENS)
-            if row
-            else agent_runtime.CONTEXT_LIMIT_TOKENS,
-            "allow_local_llm": agent_crypto.allow_local_llm(),
-            "proxy_default": agent_crypto.resolve_proxy_url(True),
-            "web_search_enabled": bool(web_cfg["enabled"]),
-            "web_search_provider": str(web_cfg["provider"]),
-            "web_search_has_key": bool(web_cfg["has_key"]),
-            "web_search_key_hint": str(web_cfg["key_hint"] or ""),
-            "web_search_error": str(web_cfg["error"] or ""),
-            "updated_at": row["updated_at"] if row else None,
-        }
+        return build_public_config(row)
 
     def _require_env_credentials():
         env_cfg = agent_crypto.load_server_llm_defaults()
@@ -195,9 +207,47 @@ def router(path: str, authorize):
         }
 
     @api.get("/session")
-    def session_state(request: Request, active_ledger_id: str | None = None):
+    def session_state(
+        request: Request,
+        active_ledger_id: str | None = None,
+        limit: int = Query(30, ge=5, le=100),
+        before_id: int | None = Query(None, ge=1),
+        since_id: int | None = Query(None, ge=1),
+        known_compaction_count: int | None = Query(None, ge=0),
+    ):
         user = request.state.user
-        return agent_runtime.get_session_view(path, user["id"], user["username"], active_ledger_id)
+        if since_id is not None and before_id is None:
+            return agent_runtime.get_session_delta(
+                path,
+                user["id"],
+                user["username"],
+                since_id,
+                known_compaction_count=known_compaction_count,
+                active_ledger_id=active_ledger_id,
+                limit=limit,
+            )
+        return agent_runtime.get_session_view(
+            path,
+            user["id"],
+            user["username"],
+            active_ledger_id,
+            limit=limit,
+            before_id=before_id,
+        )
+
+    @api.get("/messages/{message_id}/images/{image_index}")
+    def get_message_image(request: Request, message_id: int, image_index: int):
+        raw, media_type = agent_runtime.get_message_image(
+            path, request.state.user["id"], message_id, image_index
+        )
+        return Response(
+            content=raw,
+            media_type=media_type,
+            headers={
+                "Cache-Control": "private, max-age=31536000, immutable",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
 
     @api.post("/chat")
     async def chat_stream(request: Request, data: ChatIn):
