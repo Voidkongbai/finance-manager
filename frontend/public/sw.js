@@ -1,5 +1,5 @@
 /* 账与本 · 轻量同源 PWA Service Worker（仅缓存公开 App Shell 与静态构建产物，严格绕过所有 /api/* 私有接口） */
-const SHELL_CACHE = 'zhangben-shell-v1'
+const SHELL_CACHE = 'zhangben-shell-v2'
 const MAX_STATIC_ENTRIES = 80
 const PRECACHE_URLS = ['/', '/static/favicon.svg', '/static/site.webmanifest']
 
@@ -24,10 +24,14 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches
       .keys()
-      .then((keys) =>
-        Promise.all(keys.filter((k) => k !== SHELL_CACHE).map((k) => caches.delete(k))),
-      )
-      .then(() => self.clients.claim()),
+      .then((keys) => {
+        const stale = keys.filter((k) => k !== SHELL_CACHE)
+        return Promise.all(stale.map((k) => caches.delete(k))).then(() => stale.length > 0)
+      })
+      .then(async (hadStale) => {
+        await self.clients.claim()
+        if (hadStale) await notifyShellUpdated()
+      }),
   )
 })
 
@@ -66,20 +70,25 @@ async function notifyShellUpdated() {
 async function handleNavigation(request) {
   const cache = await caches.open(SHELL_CACHE)
   const cached = await cache.match('/')
+  // 必须在把 cached 交给 event.respondWith 消费其 body 之前同步 clone，否则后续对比会抛 TypeError
+  const cachedForCompare = cached ? cached.clone() : null
 
   const networkUpdate = fetch('/', { cache: 'no-cache', credentials: 'same-origin' })
     .then(async (fresh) => {
       if (!fresh || !fresh.ok) return fresh
       const ct = fresh.headers.get('content-type') || ''
       if (!ct.includes('text/html')) return fresh
-      const freshClone = fresh.clone()
-      const [oldText, newText] = await Promise.all([
-        cached ? cached.clone().text().catch(() => '') : Promise.resolve(''),
-        fresh.clone().text().catch(() => ''),
-      ])
-      await cache.put('/', freshClone)
-      if (oldText && newText && oldText !== newText) {
-        await notifyShellUpdated()
+      const freshForCache = fresh.clone()
+      const freshForCompare = fresh.clone()
+      await cache.put('/', freshForCache)
+      if (cachedForCompare) {
+        const [oldText, newText] = await Promise.all([
+          cachedForCompare.text().catch(() => ''),
+          freshForCompare.text().catch(() => ''),
+        ])
+        if (oldText && newText && oldText !== newText) {
+          await notifyShellUpdated()
+        }
       }
       return fresh
     })
@@ -138,7 +147,7 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return
   if (isBypassPath(url.pathname)) return
 
-  if (request.mode === 'navigate' || url.pathname === '/') {
+  if (url.pathname === '/' || (request.mode === 'navigate' && !url.pathname.startsWith('/static/'))) {
     event.respondWith(
       handleNavigation(request).then(({ response, waitUntil }) => {
         if (waitUntil) event.waitUntil(waitUntil)

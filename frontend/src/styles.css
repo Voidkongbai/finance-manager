@@ -1081,6 +1081,9 @@ table {
 .entry-columns {
   display: none;
 }
+.account-card > div {
+  min-width: 0;
+}
 .account-card h3 {
   margin: 0 0 2px;
 }
@@ -1176,11 +1179,17 @@ tbody tr:last-child td {
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
+.pagination-nav button,
+.pagination-jump button {
+  flex: none;
+  white-space: nowrap;
+}
 #page-info {
   min-width: 84px;
   text-align: center;
   font-variant-numeric: tabular-nums;
   font-weight: 550;
+  white-space: nowrap;
 }
 .transaction-register .panel-heading > .hint {
   margin-inline-end: 2px;
@@ -1941,6 +1950,10 @@ meter[data-color='expense']::-moz-meter-bar {
 .recurring-line > .entry-icon {
   flex: none;
 }
+.recurring-line > div {
+  flex: 1 1 auto;
+  min-width: 0;
+}
 .recurring-line h2,
 .recurring-line p {
   margin: 0 0 3px;
@@ -2028,6 +2041,10 @@ meter[data-color='expense']::-moz-meter-bar {
   gap: 8px;
   font-size: 13px;
   color: var(--ink);
+}
+.shortcut-secret-head button {
+  flex: none;
+  white-space: nowrap;
 }
 .shortcut-kv {
   display: grid;
@@ -2292,9 +2309,16 @@ meter[data-color='expense']::-moz-meter-bar {
     -webkit-backdrop-filter: blur(14px);
     border-bottom: 1px solid rgb(226 232 240 / 88%);
   }
+  .topbar > div:first-child {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
   .topbar h1 {
     font-size: 22px;
     line-height: 1.2;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .mobile-brand {
     display: inline-block;
@@ -2305,25 +2329,33 @@ meter[data-color='expense']::-moz-meter-bar {
     letter-spacing: 0.04em;
   }
   .mobile-book {
-    display: flex;
+    display: inline-flex;
     align-items: center;
-    min-width: 0;
-    max-width: 52%;
+    gap: 5px;
+    flex: 0 0 auto;
+    min-width: auto;
+    max-width: none;
     min-height: 38px;
-    padding: 6px 12px;
+    padding: 6px 10px 6px 12px;
     border-radius: 999px;
     font-size: 13px;
+    white-space: nowrap;
     box-shadow: var(--shadow-xs);
   }
   .mobile-book span {
-    min-width: 0;
+    display: block;
+    max-width: clamp(82px, 32vw, 152px);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  .mobile-book:only-child span {
+    max-width: clamp(110px, 46vw, 200px);
+  }
   .mobile-book::after {
     content: '';
     flex: 0 0 11px;
+    width: 11px;
     height: 7px;
     background: var(--dropdown-chevron) no-repeat center / contain;
   }
@@ -2516,14 +2548,14 @@ meter[data-color='expense']::-moz-meter-bar {
     gap: 7px;
   }
   .summary-hero .summary-totals > div {
-    padding: 8px 8px;
+    padding: 8px 6px;
     border-radius: 10px;
   }
   .summary-totals span {
     font-size: 11px;
   }
   .summary-totals strong {
-    font-size: clamp(13px, 3.6vw, 18px);
+    font-size: clamp(12px, 3.3vw, 18px);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -2602,6 +2634,15 @@ meter[data-color='expense']::-moz-meter-bar {
   .pagination-jump {
     width: 100%;
     justify-content: center;
+  }
+  .pagination-nav button,
+  .pagination-jump button {
+    padding-inline: 12px;
+  }
+  .record-kinds button,
+  .switch-group button {
+    padding-inline: 4px;
+    font-size: 13px;
   }
 
   .calendar-panel {
@@ -2899,9 +2940,12 @@ meter[data-color='expense']::-moz-meter-bar {
   font-size: 12px;
   font-weight: 600;
   box-shadow: none;
-  max-width: 240px;
+  max-width: 100%;
+  white-space: nowrap;
 }
 .agent-model-pill span:last-child {
+  display: block;
+  max-width: 220px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -3469,8 +3513,14 @@ meter[data-color='expense']::-moz-meter-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
   font-size: 12px;
+}
+.agent-composer-meta .hint {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .agent-live-status {
   color: var(--brand);
@@ -3697,9 +3747,9 @@ meter[data-color='expense']::-moz-meter-bar {
 }
 .agent-field-head {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   justify-content: space-between;
-  gap: 8px;
+  gap: 12px;
   min-width: 0;
 }
 .agent-field-head label {
@@ -3707,14 +3757,20 @@ meter[data-color='expense']::-moz-meter-bar {
   font-weight: 640;
   color: var(--ink);
   white-space: nowrap;
+  flex: none;
 }
 .agent-field-sub {
+  min-width: 0;
   font-size: 11.5px;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.agent-field-hint {
+  margin: 0;
+  line-height: 1.45;
 }
 .agent-key-badge {
   display: inline-flex;
@@ -3890,6 +3946,7 @@ meter[data-color='expense']::-moz-meter-bar {
 }
 .agent-chip {
   min-height: 28px;
+  max-width: 100%;
   padding: 2px 9px;
   border-radius: 999px;
   background: var(--subtle);
@@ -3898,6 +3955,8 @@ meter[data-color='expense']::-moz-meter-bar {
   font-size: 12px;
   font-weight: 560;
   box-shadow: none;
+  overflow-wrap: anywhere;
+  text-align: start;
 }
 .agent-chip.active {
   background: var(--brand-tint);
@@ -4002,6 +4061,18 @@ label.agent-checkbox input[type='checkbox'] {
   justify-content: space-between;
   gap: 10px;
 }
+.agent-list-row > div {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.agent-list-row button {
+  flex: none;
+  min-height: 32px;
+  padding: 4px 8px;
+  font-size: 13px;
+  white-space: nowrap;
+}
 .agent-list-text {
   margin-inline-start: 6px;
   font-size: 13.5px;
@@ -4015,6 +4086,7 @@ label.agent-checkbox input[type='checkbox'] {
   color: var(--brand);
   font-size: 11.5px;
   font-weight: 640;
+  white-space: nowrap;
 }
 .agent-tag.muted {
   background: var(--line-soft);
@@ -4022,24 +4094,45 @@ label.agent-checkbox input[type='checkbox'] {
 }
 .agent-skill-head {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 8px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
 }
-.agent-skill-head > div {
+.agent-skill-meta {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.agent-skill-title-row {
   display: flex;
   align-items: center;
-  gap: 6px;
   flex-wrap: wrap;
+  gap: 4px 6px;
+  min-width: 0;
+}
+.agent-skill-title-row strong {
+  overflow-wrap: anywhere;
+  line-height: 1.35;
 }
 .agent-skill-slug {
   font-size: 11.5px;
   color: var(--muted);
+  overflow-wrap: anywhere;
 }
 .agent-skill-ops {
   display: flex;
-  gap: 4px;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+.agent-skill-ops button {
+  min-height: 32px;
+  padding: 4px 8px;
+  font-size: 13px;
+  white-space: nowrap;
 }
 .agent-skill-editor {
   margin-top: 6px;
@@ -4059,22 +4152,22 @@ label.agent-checkbox input[type='checkbox'] {
     display: none;
   }
   .topbar-mobile-actions {
-    display: flex;
+    display: inline-flex;
     align-items: center;
     gap: 6px;
-    min-width: 0;
-    max-width: 64%;
+    flex: 0 0 auto;
+    max-width: none;
   }
   .topbar-mobile-actions .mobile-book {
     max-width: none;
-    flex: 0 1 auto;
+    flex: 0 0 auto;
   }
   .mobile-agent-link {
     display: inline-flex;
     align-items: center;
     gap: 4px;
     min-height: 38px;
-    padding: 6px 11px;
+    padding: 6px 10px;
     border-radius: 999px;
     border: 1px solid var(--brand-line);
     background: var(--brand-tint);
@@ -4082,7 +4175,7 @@ label.agent-checkbox input[type='checkbox'] {
     font-size: 13px;
     font-weight: 680;
     white-space: nowrap;
-    flex: none;
+    flex: 0 0 auto;
   }
   .agent-page {
     height: calc(100dvh - 166px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
@@ -4129,16 +4222,57 @@ label.agent-checkbox input[type='checkbox'] {
     padding: 2px 8px;
     font-size: 12.5px;
   }
+  .app-update-banner {
+    flex-wrap: wrap;
+    gap: 8px 10px;
+  }
+  .app-update-actions {
+    margin-inline-start: auto;
+  }
+  .agent-tabs button {
+    padding: 6px 3px;
+    font-size: 12.5px;
+  }
+  .agent-field-head {
+    flex-wrap: wrap;
+    gap: 2px 10px;
+  }
+  .agent-field-sub {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    overflow-wrap: anywhere;
+  }
   .agent-toolbar {
     padding: 8px 10px;
     gap: 6px;
   }
+  .agent-toolbar-left {
+    display: contents;
+  }
   .agent-model-pill {
-    max-width: 156px;
-    padding: 3px 8px;
+    order: 1;
+    flex: 1 1 100%;
+    justify-content: flex-start;
+    max-width: 100%;
+    min-width: 0;
+    padding: 3px 10px;
+  }
+  .agent-model-pill span:last-child {
+    min-width: 0;
+    max-width: 100%;
   }
   .agent-ctx-pill {
+    order: 2;
     padding: 3px 8px;
+  }
+  .agent-sync-hint {
+    order: 3;
+  }
+  .agent-toolbar-actions {
+    order: 4;
+    margin-inline-start: auto;
+    flex: none;
   }
   .agent-setup-banner {
     padding: 9px 12px;

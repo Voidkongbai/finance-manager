@@ -279,6 +279,7 @@ function displayPendingTitle(card: PendingActionCard): string {
           type="button"
           class="agent-model-pill"
           :class="{ ready: configured }"
+          :title="configured ? agent.config?.model : '未配置模型 · 点击设置'"
           @click="openAgentSettings('provider')"
         >
           <span class="agent-dot" aria-hidden="true" />

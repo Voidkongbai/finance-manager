@@ -55,9 +55,16 @@ const memoryCategoryLabels: Record<MemoryCategory, string> = {
   note: '其他偏好',
 }
 
+const writeModeHints: Record<WriteMode, string> = {
+  smart: '单笔清晰消费/收入直接入账；批量导入、对账补差与改删作废先生成确认卡片。',
+  confirm_all: '所有新增、修改、作废与对账写操作均先生成待确认卡片，人工确认后落库。',
+  auto_all: '由助手直接写入账本并记录完整审计日志，适合高效批量记账。',
+}
+
 const contextPercent = computed(() =>
   Math.min(100, Math.round((agent.contextTokens / Math.max(1, agent.contextLimit)) * 100)),
 )
+const builtinSkillCount = computed(() => agent.skills.filter((s) => s.builtin).length)
 
 function syncFromConfig() {
   const cfg = agent.config
@@ -424,10 +431,11 @@ async function onDeleteSkill(id: string) {
               <label for="agent-write-mode">写操作安全模式</label>
             </div>
             <select id="agent-write-mode" v-model="writeMode" name="write_mode">
-              <option value="smart">智能分级（推荐：单笔直记，批量/补差先确认）</option>
-              <option value="confirm_all">严格确认（所有写操作均先确认）</option>
-              <option value="auto_all">全自动执行（直接落库并记审计）</option>
+              <option value="smart">智能分级（推荐）</option>
+              <option value="confirm_all">严格确认（全部先确认）</option>
+              <option value="auto_all">全自动执行（直接落库）</option>
             </select>
+            <p class="hint agent-field-hint">{{ writeModeHints[writeMode] }}</p>
           </div>
 
           <div class="agent-field">
@@ -562,18 +570,20 @@ async function onDeleteSkill(id: string) {
       <!-- Tab 4: Skills 管理 -->
       <div v-else class="agent-skill-pane">
         <p class="hint">
-          内置 6 个财务专业 Skills 由助手按需动态加载；你也可以创建自定义 Skill 扩展专属记账或分析
-          SOP。
+          内置 {{ builtinSkillCount || 8 }} 个财务专业 Skills 由助手按需动态加载；你也可以创建自定义
+          Skill 扩展专属记账或分析 SOP。
         </p>
         <ul class="agent-item-list">
           <li v-for="s in agent.skills" :key="s.id" class="agent-skill-row">
             <div class="agent-skill-head">
-              <div>
-                <strong>{{ s.title }}</strong>
+              <div class="agent-skill-meta">
+                <div class="agent-skill-title-row">
+                  <strong>{{ s.title }}</strong>
+                  <span class="agent-tag" :class="{ muted: !s.enabled }">
+                    {{ s.builtin ? '内置' : s.enabled ? '自定义' : '已停用' }}
+                  </span>
+                </div>
                 <code class="agent-skill-slug">{{ s.name }}</code>
-                <span class="agent-tag" :class="{ muted: !s.enabled }">
-                  {{ s.builtin ? '内置' : s.enabled ? '自定义' : '已停用' }}
-                </span>
               </div>
               <div class="agent-skill-ops">
                 <button
