@@ -1,6 +1,6 @@
 # AGENTS.md
 
-本项目为「账与本」私有财务管理系统（Vue 3 + TypeScript + Vite 前端，FastAPI + SQLite Schema v12 后端，内置服务端 AI 财务助手与 iPhone 快捷指令识图记账）。
+本项目为「账与本」私有财务管理系统（Vue 3 + TypeScript + Vite 前端，FastAPI + SQLite Schema v13 后端，内置服务端 AI 财务助手与 iPhone 快捷指令识图记账）。
 
 ## Git 提交规范
 

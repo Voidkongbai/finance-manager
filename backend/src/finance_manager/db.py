@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 13
 audit_actor = ContextVar("audit_actor", default=None)
 SCHEMA_V1 = """
 CREATE TABLE ledgers (
@@ -331,7 +331,13 @@ CREATE TABLE transaction_times (
 INSERT INTO schema_migrations VALUES(12,strftime('%Y-%m-%dT%H:%M:%SZ','now'));
 PRAGMA user_version=12;
 """
-MIGRATIONS = (SCHEMA_V1, MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5, MIGRATION_6, MIGRATION_7, MIGRATION_8, MIGRATION_9, MIGRATION_10, MIGRATION_11, MIGRATION_12)
+MIGRATION_13 = """
+ALTER TABLE agent_configs ADD COLUMN reasoning_effort TEXT NOT NULL DEFAULT ''
+ CHECK(reasoning_effort IN ('','none','low','medium','high'));
+INSERT INTO schema_migrations VALUES(13,strftime('%Y-%m-%dT%H:%M:%SZ','now'));
+PRAGMA user_version=13;
+"""
+MIGRATIONS = (SCHEMA_V1, MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5, MIGRATION_6, MIGRATION_7, MIGRATION_8, MIGRATION_9, MIGRATION_10, MIGRATION_11, MIGRATION_12, MIGRATION_13)
 SCHEMA = "".join(MIGRATIONS)
 
 

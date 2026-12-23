@@ -19,8 +19,21 @@ import type {
   AgentSkill,
   ApiFormat,
   MemoryCategory,
+  ReasoningEffort,
   WriteMode,
 } from '../types/agent'
+
+export const REASONING_EFFORT_LABELS: Record<Exclude<ReasoningEffort, ''>, string> = {
+  none: '关闭',
+  low: '低',
+  medium: '中',
+  high: '高',
+}
+
+export function formatReasoningEffort(effort?: ReasoningEffort | string | null): string {
+  if (!effort) return '默认'
+  return REASONING_EFFORT_LABELS[effort as Exclude<ReasoningEffort, ''>] || '默认'
+}
 
 export const agent = reactive({
   loaded: false,
@@ -313,19 +326,35 @@ export async function saveConfig(payload: {
   model: string
   write_mode: WriteMode
   context_limit: number
+  reasoning_effort?: ReasoningEffort
 }) {
+  const body: Record<string, unknown> = {
+    model: payload.model.trim(),
+    write_mode: payload.write_mode,
+    context_limit: Math.round(payload.context_limit),
+  }
+  if (payload.reasoning_effort !== undefined) {
+    body.reasoning_effort = payload.reasoning_effort
+  }
   const updated = await request<AgentConfig>('/api/agent/config', {
     method: 'PUT',
-    json: {
-      model: payload.model.trim(),
-      write_mode: payload.write_mode,
-      context_limit: Math.round(payload.context_limit),
-    },
+    json: body,
   })
   agent.config = updated
   agent.contextLimit = updated.context_limit || 200000
   persistAgent()
   return updated
+}
+
+export async function setReasoningEffort(effort: ReasoningEffort) {
+  const cfg = agent.config
+  if (!cfg) return null
+  return saveConfig({
+    model: cfg.model === cfg.default_model ? '' : cfg.model,
+    write_mode: cfg.write_mode,
+    context_limit: cfg.context_limit || 200000,
+    reasoning_effort: effort,
+  })
 }
 
 export async function fetchProviderModels() {

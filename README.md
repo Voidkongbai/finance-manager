@@ -1,6 +1,6 @@
 # 账与本 · 本地财务管理系统
 
-基于 **Vue 3 + TypeScript + Vite** 前端与 **FastAPI + SQLite（Schema v12）** 后端构建的个人/家庭私有财务管理系统。支持独立账号隔离、私有多账本、跨账本共享资金账户、精确整数分记账、周期账单、实物资产管理、Excel 导入导出，以及内置的**服务端 AI 财务助手（Agent）**与 **iPhone 快捷指令一键识图记账**。
+基于 **Vue 3 + TypeScript + Vite** 前端与 **FastAPI + SQLite（Schema v13）** 后端构建的个人/家庭私有财务管理系统。支持独立账号隔离、私有多账本、跨账本共享资金账户、精确整数分记账、周期账单、实物资产管理、Excel 导入导出，以及内置的**服务端 AI 财务助手（Agent）**与 **iPhone 快捷指令一键识图记账**。
 
 界面全面适配桌面端与移动端，采用无内联脚本与无内联样式的严格 CSP 安全基线，全部数据与模型凭据均保存在本地。
 
@@ -170,6 +170,7 @@ LLM_API_FORMAT=auto
 | `LLM_BASE_URL` | *(空)* | AI 助手上游接口地址（如 `https://api.deepseek.com/v1`） |
 | `LLM_API_KEY` | *(空)* | AI 助手 API Key（仅本地 `.env` 读取，绝不入库或回显明文） |
 | `LLM_MODEL` | *(空)* | 默认模型名称（如 `deepseek-chat`），网页端可在同供应商下切换 |
+| `LLM_REASONING_EFFORT` | *(空)* | 默认思考强度（留空由模型自行决定）：`none` / `low` / `medium` / `high`，网页端可按需切换 |
 | `LLM_API_FORMAT` | `auto` | 接口协议：`auto`（自动识别）/ `openai` / `anthropic` |
 | `LLM_USE_PROXY` | `0` | 设为 `1` 时经 `AGENT_PROXY_URL` 访问海外模型供应商 |
 | `AGENT_PROXY_URL` | `http://127.0.0.1:7897` | 开启 `LLM_USE_PROXY=1` 时使用的代理地址（亦可读取 `HTTPS_PROXY`） |

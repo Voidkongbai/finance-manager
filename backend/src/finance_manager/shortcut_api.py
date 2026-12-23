@@ -753,6 +753,7 @@ def shortcut_router(path: str):
 
         # 3. 单轮多模态 LLM 识别
         try:
+            effort = str(cfg.get("reasoning_effort") or "")
             res = await agent_llm.complete_text(
                 base_url=cfg["base_url"],
                 api_key=cfg["api_key"],
@@ -762,7 +763,8 @@ def shortcut_router(path: str):
                 api_format=cfg["api_format"],
                 use_proxy=cfg["use_proxy"],
                 temperature=0.1,
-                max_tokens=1800,
+                max_tokens=2400 if effort in ("low", "medium", "high") else 1800,
+                reasoning_effort=effort,
             )
         except DomainError as exc:
             logger.warning("快捷指令识图调用模型失败 user=%s: %s", grant["username"], exc.message)

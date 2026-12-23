@@ -1,5 +1,6 @@
 export type ApiFormat = 'auto' | 'openai' | 'anthropic'
 export type WriteMode = 'smart' | 'confirm_all' | 'auto_all'
+export type ReasoningEffort = '' | 'none' | 'low' | 'medium' | 'high'
 export type MemoryCategory = 'habit' | 'mapping' | 'budget' | 'note'
 export type AgentImageMime = 'image/jpeg' | 'image/png' | 'image/webp' | 'image/gif'
 
@@ -18,6 +19,9 @@ export interface AgentConfig {
   api_format: ApiFormat
   model: string
   default_model: string
+  reasoning_effort?: ReasoningEffort
+  reasoning_effort_override?: ReasoningEffort
+  default_reasoning_effort?: ReasoningEffort
   has_key: boolean
   key_hint: string
   use_proxy: boolean

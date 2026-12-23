@@ -815,4 +815,142 @@ describe('Agent Markdown 与交互卡片', () => {
     expect(wrapper.find('.agent-scroll-bottom-btn').exists()).toBe(false)
     vi.unstubAllGlobals()
   })
+
+  it('支持通过聊天栏思考强度按钮与设置弹窗切换思考强度并默认跟随 .env', async () => {
+    resetAgentState()
+    const putBodies: Array<Record<string, unknown>> = []
+    let currentOverride = ''
+    const defaultEffort = 'low'
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input)
+        const method = (init?.method || 'GET').toUpperCase()
+        if (url.includes('/api/agent/config') && method === 'PUT') {
+          const body = JSON.parse(String(init?.body || '{}')) as Record<string, unknown>
+          putBodies.push(body)
+          if (typeof body.reasoning_effort === 'string') {
+            currentOverride = body.reasoning_effort
+          }
+          return new Response(
+            JSON.stringify({
+              configured: true,
+              env_ready: true,
+              config_error: '',
+              base_url: 'https://api.deepseek.com/v1',
+              api_format: 'openai',
+              model: 'deepseek-reasoner',
+              default_model: 'deepseek-reasoner',
+              reasoning_effort: currentOverride || defaultEffort,
+              reasoning_effort_override: currentOverride,
+              default_reasoning_effort: defaultEffort,
+              has_key: true,
+              key_hint: 'sk-••••1234',
+              use_proxy: false,
+              write_mode: 'smart',
+              context_limit: 200000,
+              allow_local_llm: false,
+              proxy_default: null,
+              updated_at: '2026-12-23T13:45:00Z',
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          )
+        }
+        if (url.includes('/api/agent/config')) {
+          return new Response(
+            JSON.stringify({
+              configured: true,
+              env_ready: true,
+              config_error: '',
+              base_url: 'https://api.deepseek.com/v1',
+              api_format: 'openai',
+              model: 'deepseek-reasoner',
+              default_model: 'deepseek-reasoner',
+              reasoning_effort: currentOverride || defaultEffort,
+              reasoning_effort_override: currentOverride,
+              default_reasoning_effort: defaultEffort,
+              has_key: true,
+              key_hint: 'sk-••••1234',
+              use_proxy: false,
+              write_mode: 'smart',
+              context_limit: 200000,
+              allow_local_llm: false,
+              proxy_default: null,
+              updated_at: null,
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          )
+        }
+        return new Response(
+          JSON.stringify({
+            summary: '',
+            compaction_count: 0,
+            context_tokens: 0,
+            context_limit: 200000,
+            updated_at: null,
+            messages: [],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }),
+    )
+
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/', component: { template: '<div />' } },
+        { path: '/agent', component: { template: '<div />' } },
+      ],
+    })
+    await router.push('/agent')
+    await router.isReady()
+
+    const wrapper = mount(AgentChat, { global: { plugins: [router] } })
+    await vi.waitFor(() => expect(agent.loaded).toBe(true))
+
+    const effortBtn = wrapper.find('.agent-effort-btn')
+    expect(effortBtn.exists()).toBe(true)
+    expect(effortBtn.text()).toContain('思考：低')
+    expect(effortBtn.classes()).not.toContain('custom')
+
+    await effortBtn.trigger('click')
+    const options = wrapper.findAll('.agent-effort-option')
+    expect(options).toHaveLength(5)
+    expect(options[0].attributes('aria-checked')).toBe('true')
+    expect(options[0].text()).toContain('当前：低')
+
+    // 切换为高强度
+    await options[4].trigger('click')
+    await vi.waitFor(() => expect(wrapper.find('.agent-effort-btn').text()).toContain('思考：高'))
+    expect(putBodies).toHaveLength(1)
+    expect(putBodies[0].reasoning_effort).toBe('high')
+    expect(putBodies[0].model).toBe('')
+    expect(wrapper.find('.agent-effort-btn').classes()).toContain('custom')
+
+    // 切回跟随 .env 默认
+    await wrapper.find('.agent-effort-btn').trigger('click')
+    await wrapper.findAll('.agent-effort-option')[0].trigger('click')
+    await vi.waitFor(() => expect(wrapper.find('.agent-effort-btn').text()).toContain('思考：低'))
+    expect(putBodies[1].reasoning_effort).toBe('')
+    expect(wrapper.find('.agent-effort-btn').classes()).not.toContain('custom')
+
+    // 设置弹窗展示 .env 默认思考并支持切换保存
+    agent.settingsOpen = true
+    agent.settingsTab = 'provider'
+    const modalWrapper = mount(AgentSettingsModal, {
+      global: { stubs: { Teleport: true } },
+    })
+    await vi.waitFor(() => expect(modalWrapper.text()).toContain('低（low）'))
+    const medChip = modalWrapper
+      .findAll('[aria-label="选择思考强度"] button')
+      .find((b) => b.text().trim() === '中')
+    expect(medChip).toBeDefined()
+    await medChip!.trigger('click')
+    await modalWrapper.find('#agent-provider-form').trigger('submit')
+    await vi.waitFor(() => expect(putBodies).toHaveLength(3))
+    expect(putBodies[2].reasoning_effort).toBe('medium')
+
+    vi.unstubAllGlobals()
+  })
 })

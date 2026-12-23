@@ -8,6 +8,7 @@ import {
   deleteCustomSkill,
   deleteMemory,
   fetchProviderModels,
+  formatReasoningEffort,
   formatTokenCount,
   loadConfig,
   loadMemories,
@@ -17,14 +18,22 @@ import {
   saveCustomSkill,
   testProviderConnection,
 } from '../composables/agent'
-import type { AgentSkill, MemoryCategory, WriteMode } from '../types/agent'
+import type { AgentSkill, MemoryCategory, ReasoningEffort, WriteMode } from '../types/agent'
 import AlertMessage from './AlertMessage.vue'
 import ModalPanel from './ModalPanel.vue'
 
 const model = ref('')
+const reasoningEffort = ref<ReasoningEffort>('')
 const writeMode = ref<WriteMode>('smart')
 const contextLimitK = ref(200)
 const limitPresetsK = [64, 100, 128, 200, 400]
+const effortPresets: Array<{ value: ReasoningEffort; label: string }> = [
+  { value: '', label: '默认' },
+  { value: 'none', label: '关闭' },
+  { value: 'low', label: '低' },
+  { value: 'medium', label: '中' },
+  { value: 'high', label: '高' },
+]
 
 const availableModels = ref<string[]>([])
 const saving = ref(false)
@@ -61,6 +70,22 @@ const writeModeHints: Record<WriteMode, string> = {
   auto_all: '由助手直接写入账本并记录完整审计日志，适合高效批量记账。',
 }
 
+const effortHint = computed(() => {
+  if (!reasoningEffort.value) {
+    const envEffort = agent.config?.default_reasoning_effort || ''
+    return envEffort
+      ? `当前跟随本地 .env 默认思考强度：${formatReasoningEffort(envEffort)}（${envEffort}）。`
+      : '当前跟随 .env 默认（未指定时不显式传参，由模型自行决定）。'
+  }
+  const map: Record<Exclude<ReasoningEffort, ''>, string> = {
+    none: '关闭深度思考，响应最快，适合快速记账。',
+    low: '轻量思考，在响应速度与准确度间偏向更快输出。',
+    medium: '均衡思考，适合日常对账与收支分析。',
+    high: '深度思考，适合复杂消费诊断与预算规划（耗时相对较长）。',
+  }
+  return map[reasoningEffort.value]
+})
+
 const contextPercent = computed(() =>
   Math.min(100, Math.round((agent.contextTokens / Math.max(1, agent.contextLimit)) * 100)),
 )
@@ -70,6 +95,7 @@ function syncFromConfig() {
   const cfg = agent.config
   if (!cfg) return
   model.value = cfg.model
+  reasoningEffort.value = cfg.reasoning_effort_override || ''
   writeMode.value = cfg.write_mode
   contextLimitK.value = Math.max(
     16,
@@ -166,6 +192,7 @@ async function onSaveProvider() {
       write_mode: writeMode.value,
       context_limit:
         Math.max(16, Math.min(1000, Math.round(Number(contextLimitK.value) || 200))) * 1000,
+      reasoning_effort: reasoningEffort.value,
     })
     modalNotice.value = '模型与运行策略已保存。'
   } catch (e) {
@@ -366,6 +393,16 @@ async function onDeleteSkill(id: string) {
               </dd>
             </div>
             <div class="agent-env-row">
+              <dt>默认思考</dt>
+              <dd>
+                {{
+                  agent.config?.default_reasoning_effort
+                    ? `${formatReasoningEffort(agent.config.default_reasoning_effort)}（${agent.config.default_reasoning_effort}）`
+                    : '未指定（跟随模型默认）'
+                }}
+              </dd>
+            </div>
+            <div class="agent-env-row">
               <dt>联网查商品</dt>
               <dd :class="{ 'agent-env-missing': agent.config?.web_search_enabled === false }">
                 <template v-if="agent.config?.web_search_error">
@@ -426,6 +463,34 @@ async function onDeleteSkill(id: string) {
         </div>
 
         <div class="agent-section">
+          <div class="agent-field">
+            <div class="agent-field-head">
+              <label>思考强度</label>
+              <span class="agent-field-sub">
+                {{
+                  reasoningEffort
+                    ? `已指定：${formatReasoningEffort(reasoningEffort)}`
+                    : agent.config?.default_reasoning_effort
+                      ? `跟随 .env（${formatReasoningEffort(agent.config.default_reasoning_effort)}）`
+                      : '跟随 .env 默认'
+                }}
+              </span>
+            </div>
+            <div class="agent-preset-group" role="group" aria-label="选择思考强度">
+              <button
+                v-for="item in effortPresets"
+                :key="item.value || 'default'"
+                type="button"
+                class="agent-chip"
+                :class="{ active: reasoningEffort === item.value }"
+                @click="reasoningEffort = item.value"
+              >
+                {{ item.label }}
+              </button>
+            </div>
+            <p class="hint agent-field-hint">{{ effortHint }}</p>
+          </div>
+
           <div class="agent-field">
             <div class="agent-field-head">
               <label for="agent-write-mode">写操作安全模式</label>

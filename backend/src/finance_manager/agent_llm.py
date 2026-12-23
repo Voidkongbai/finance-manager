@@ -182,6 +182,10 @@ def _to_openai_messages(system_prompt: str, messages: list[dict[str, Any]]) -> l
                 result.append({"role": "user", "content": msg.get("content") or ""})
         elif role == "assistant":
             entry: dict[str, Any] = {"role": "assistant", "content": msg.get("content") or ""}
+            if msg.get("reasoning_content"):
+                entry["reasoning_content"] = msg["reasoning_content"]
+            if msg.get("reasoning_details"):
+                entry["reasoning_details"] = msg["reasoning_details"]
             if msg.get("tool_calls"):
                 entry["tool_calls"] = [
                     {
@@ -228,6 +232,9 @@ def _to_anthropic_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any
                 result.append({"role": "user", "content": blocks})
         elif role == "assistant":
             blocks: list[dict[str, Any]] = []
+            for tb in msg.get("thinking_blocks") or []:
+                if isinstance(tb, dict) and tb.get("type") in ("thinking", "redacted_thinking"):
+                    blocks.append(dict(tb))
             if msg.get("content"):
                 blocks.append({"type": "text", "text": msg["content"]})
             for tc in msg.get("tool_calls") or []:
@@ -297,19 +304,39 @@ async def stream_completion(
     use_proxy: bool = False,
     temperature: float = 0.2,
     max_tokens: int = 4096,
+    reasoning_effort: str = "",
 ) -> AsyncIterator[dict[str, Any]]:
     if not model.strip():
         raise DomainError("请先在设置中配置或选择模型名称（Model）", 400)
     normalized, _ = agent_crypto.validate_provider_url(base_url, use_proxy=use_proxy)
     fmt = detect_api_format(normalized, api_format)
+    effort = agent_crypto.normalize_reasoning_effort(reasoning_effort)
     if fmt == "anthropic":
         async for event in _stream_anthropic(
-            normalized, api_key, model.strip(), system_prompt, messages, tools or [], use_proxy, temperature, max_tokens
+            normalized,
+            api_key,
+            model.strip(),
+            system_prompt,
+            messages,
+            tools or [],
+            use_proxy,
+            temperature,
+            max_tokens,
+            effort,
         ):
             yield event
     else:
         async for event in _stream_openai(
-            normalized, api_key, model.strip(), system_prompt, messages, tools or [], use_proxy, temperature, max_tokens
+            normalized,
+            api_key,
+            model.strip(),
+            system_prompt,
+            messages,
+            tools or [],
+            use_proxy,
+            temperature,
+            max_tokens,
+            effort,
         ):
             yield event
 
@@ -324,6 +351,7 @@ async def _stream_openai(
     use_proxy: bool,
     temperature: float,
     max_tokens: int,
+    reasoning_effort: str = "",
 ) -> AsyncIterator[dict[str, Any]]:
     chat_url, _ = _openai_endpoints(base_url)
     body: dict[str, Any] = {
@@ -334,6 +362,8 @@ async def _stream_openai(
         "temperature": temperature,
         "max_tokens": max_tokens,
     }
+    if reasoning_effort:
+        body["reasoning_effort"] = reasoning_effort
     if tools:
         body["tools"] = tools
         body["tool_choice"] = "auto"
@@ -342,13 +372,46 @@ async def _stream_openai(
     headers["Accept"] = "text/event-stream"
 
     async with _http_client(use_proxy) as client:
-        for attempt in range(2):
+        for _attempt in range(4):
             try:
                 async with client.stream("POST", chat_url, headers=headers, json=body) as resp:
-                    if resp.status_code == 400 and attempt == 0 and "stream_options" in body:
+                    if resp.status_code == 400:
                         raw_err = (await resp.aread()).decode("utf-8", errors="replace")
-                        if "stream_options" in raw_err.lower() or "unrecognized" in raw_err.lower() or "extra" in raw_err.lower():
+                        err_l = raw_err.lower()
+                        if "stream_options" in body and "stream_options" in err_l:
                             body.pop("stream_options", None)
+                            continue
+                        if "temperature" in body and "temperature" in err_l:
+                            # 部分推理模型在开启 reasoning_effort 时禁止传入自定义 temperature，优先移除 temperature 保留思考强度
+                            body.pop("temperature", None)
+                            continue
+                        if "reasoning_effort" in body and (
+                            "reasoning_effort" in err_l
+                            or (
+                                "reasoning" in err_l
+                                and any(
+                                    k in err_l
+                                    for k in ("unsupported", "invalid", "unknown", "unrecognized", "not allowed", "not supported")
+                                )
+                            )
+                        ):
+                            logger.info(
+                                "上游模型 %s 不支持 reasoning_effort=%s，自动回退为模型默认思考强度",
+                                model,
+                                body.get("reasoning_effort"),
+                            )
+                            body.pop("reasoning_effort", None)
+                            continue
+                        if "stream_options" in body and ("unrecognized" in err_l or "extra" in err_l):
+                            body.pop("stream_options", None)
+                            continue
+                        if "reasoning_effort" in body and ("unrecognized" in err_l or "extra" in err_l):
+                            logger.info(
+                                "上游模型 %s 拒绝额外参数 reasoning_effort=%s，自动回退为模型默认思考强度",
+                                model,
+                                body.get("reasoning_effort"),
+                            )
+                            body.pop("reasoning_effort", None)
                             continue
                         raise DomainError(_extract_http_error(resp.status_code, raw_err, api_key), 502)
                     if resp.status_code >= 300:
@@ -356,6 +419,8 @@ async def _stream_openai(
                         raise DomainError(_extract_http_error(resp.status_code, raw_err, api_key), 502)
 
                     text_parts: list[str] = []
+                    reasoning_parts: list[str] = []
+                    reasoning_details: list[Any] = []
                     tool_acc: dict[int, dict[str, str]] = {}
                     usage: dict[str, int] = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
                     finish_reason = "stop"
@@ -370,7 +435,14 @@ async def _stream_openai(
                             raise DomainError(msg_err, 502)
                         choice = (payload.get("choices") or [{}])[0]
                         msg = choice.get("message") or {}
-                        if msg.get("reasoning_content") or msg.get("reasoning"):
+                        r_text = msg.get("reasoning_content")
+                        if not isinstance(r_text, str) or not r_text:
+                            r_text = msg.get("reasoning")
+                        if isinstance(r_text, str) and r_text:
+                            reasoning_parts.append(r_text)
+                            saw_reasoning = True
+                        if isinstance(msg.get("reasoning_details"), list) and msg["reasoning_details"]:
+                            reasoning_details.extend(msg["reasoning_details"])
                             saw_reasoning = True
                         content = msg.get("content") or ""
                         if content:
@@ -398,6 +470,9 @@ async def _stream_openai(
                             "usage": usage,
                             "finish_reason": choice.get("finish_reason") or "stop",
                             "saw_reasoning": saw_reasoning,
+                            "reasoning_content": "".join(reasoning_parts),
+                            "reasoning_details": reasoning_details or None,
+                            "thinking_blocks": [],
                         }
                         return
 
@@ -441,7 +516,14 @@ async def _stream_openai(
                         if choice.get("finish_reason"):
                             finish_reason = choice["finish_reason"]
                         delta = choice.get("delta") or {}
-                        if delta.get("reasoning_content") or delta.get("reasoning"):
+                        r_piece = delta.get("reasoning_content")
+                        if not isinstance(r_piece, str) or not r_piece:
+                            r_piece = delta.get("reasoning")
+                        if isinstance(r_piece, str) and r_piece:
+                            reasoning_parts.append(r_piece)
+                            saw_reasoning = True
+                        if isinstance(delta.get("reasoning_details"), list) and delta["reasoning_details"]:
+                            reasoning_details.extend(delta["reasoning_details"])
                             saw_reasoning = True
                         piece = delta.get("content")
                         if isinstance(piece, str) and piece:
@@ -476,10 +558,16 @@ async def _stream_openai(
                         "usage": usage,
                         "finish_reason": finish_reason,
                         "saw_reasoning": saw_reasoning,
+                        "reasoning_content": "".join(reasoning_parts),
+                        "reasoning_details": reasoning_details or None,
+                        "thinking_blocks": [],
                     }
                     return
             except httpx.HTTPError as exc:
                 raise DomainError(f"模型流式连接中断：{agent_crypto.sanitize_error(str(exc), api_key)}", 502) from exc
+
+
+_ANTHROPIC_THINKING_BUDGETS = {"low": 1024, "medium": 4096, "high": 8192}
 
 
 async def _stream_anthropic(
@@ -492,6 +580,7 @@ async def _stream_anthropic(
     use_proxy: bool,
     temperature: float,
     max_tokens: int,
+    reasoning_effort: str = "",
 ) -> AsyncIterator[dict[str, Any]]:
     chat_url, _ = _anthropic_endpoints(base_url)
     anth_messages = _to_anthropic_messages(messages)
@@ -505,6 +594,12 @@ async def _stream_anthropic(
         "temperature": temperature,
         "max_tokens": max_tokens,
     }
+    if reasoning_effort in _ANTHROPIC_THINKING_BUDGETS:
+        # Anthropic 启用思考时不支持自定义 temperature，优先使用 Adaptive Thinking + output_config.effort
+        body.pop("temperature", None)
+        body["thinking"] = {"type": "adaptive"}
+        body["output_config"] = {"effort": reasoning_effort}
+        body["max_tokens"] = max(max_tokens, 8192)
     if tools:
         anth_tools = _to_anthropic_tools(tools)
         if anth_tools:
@@ -516,89 +611,155 @@ async def _stream_anthropic(
 
     try:
         async with _http_client(use_proxy) as client:
-            async with client.stream("POST", chat_url, headers=headers, json=body) as resp:
-                if resp.status_code >= 300:
-                    raw_err = (await resp.aread()).decode("utf-8", errors="replace")
-                    raise DomainError(_extract_http_error(resp.status_code, raw_err, api_key), 502)
+            for _attempt in range(3):
+                async with client.stream("POST", chat_url, headers=headers, json=body) as resp:
+                    if resp.status_code == 400:
+                        raw_err = (await resp.aread()).decode("utf-8", errors="replace")
+                        err_l = raw_err.lower()
+                        if "output_config" in body and any(
+                            k in err_l for k in ("output_config", "adaptive", "effort", "thinking", "extra", "unknown", "invalid")
+                        ):
+                            budget = _ANTHROPIC_THINKING_BUDGETS[reasoning_effort]
+                            body.pop("output_config", None)
+                            body["thinking"] = {"type": "enabled", "budget_tokens": budget}
+                            body["max_tokens"] = max(max_tokens, budget + 2048)
+                            continue
+                        if "thinking" in body and any(
+                            k in err_l for k in ("thinking", "budget_tokens", "unsupported", "not supported", "invalid", "extra")
+                        ):
+                            logger.info(
+                                "Anthropic 模型 %s 不支持 thinking 参数，自动回退为标准模式",
+                                model,
+                            )
+                            body.pop("thinking", None)
+                            body.pop("output_config", None)
+                            body["temperature"] = temperature
+                            body["max_tokens"] = max_tokens
+                            continue
+                        raise DomainError(_extract_http_error(resp.status_code, raw_err, api_key), 502)
+                    if resp.status_code >= 300:
+                        raw_err = (await resp.aread()).decode("utf-8", errors="replace")
+                        raise DomainError(_extract_http_error(resp.status_code, raw_err, api_key), 502)
 
-                text_parts: list[str] = []
-                blocks: dict[int, dict[str, Any]] = {}
-                usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
-                finish_reason = "stop"
-                saw_reasoning = False
+                    text_parts: list[str] = []
+                    blocks: dict[int, dict[str, Any]] = {}
+                    usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+                    finish_reason = "stop"
+                    saw_reasoning = False
 
-                async for line in resp.aiter_lines():
-                    if not line or not line.startswith("data:"):
-                        continue
-                    data_str = line[5:].strip()
-                    if not data_str:
-                        continue
-                    try:
-                        evt = json.loads(data_str)
-                    except Exception:
-                        continue
-                    etype = evt.get("type")
-                    if etype == "message_start":
-                        u = (evt.get("message") or {}).get("usage") or {}
-                        usage["prompt_tokens"] = (
-                            int(u.get("input_tokens") or 0)
-                            + int(u.get("cache_read_input_tokens") or 0)
-                            + int(u.get("cache_creation_input_tokens") or 0)
-                        )
-                    elif etype == "content_block_start":
-                        idx = int(evt.get("index", 0))
-                        blk = evt.get("content_block") or {}
-                        if blk.get("type") == "tool_use":
-                            blocks[idx] = {
-                                "type": "tool_use",
-                                "id": blk.get("id") or f"toolu_{idx}",
-                                "name": blk.get("name") or "",
-                                "arguments": "",
-                            }
-                        else:
-                            blocks[idx] = {"type": "text"}
-                    elif etype == "content_block_delta":
-                        idx = int(evt.get("index", 0))
-                        delta = evt.get("delta") or {}
-                        if delta.get("type") == "text_delta" and delta.get("text"):
-                            piece = str(delta["text"])
-                            text_parts.append(piece)
-                            yield {"type": "text_delta", "text": piece}
-                        elif delta.get("type") == "thinking_delta" and delta.get("thinking"):
-                            saw_reasoning = True
-                        elif delta.get("type") == "input_json_delta" and idx in blocks:
-                            blocks[idx]["arguments"] += str(delta.get("partial_json") or "")
-                    elif etype == "message_delta":
-                        delta = evt.get("delta") or {}
-                        if delta.get("stop_reason"):
-                            finish_reason = str(delta["stop_reason"])
-                        u = evt.get("usage") or {}
-                        if u.get("output_tokens"):
-                            usage["completion_tokens"] = int(u["output_tokens"])
-                    elif etype == "error":
-                        err = evt.get("error") or {}
-                        msg_err = agent_crypto.sanitize_error(err.get("message") or "Anthropic 流式返回错误", api_key)
-                        logger.warning("Anthropic SSE 流内错误 model=%s: %s", model, msg_err)
-                        raise DomainError(msg_err, 502)
+                    async for line in resp.aiter_lines():
+                        if not line or not line.startswith("data:"):
+                            continue
+                        data_str = line[5:].strip()
+                        if not data_str:
+                            continue
+                        try:
+                            evt = json.loads(data_str)
+                        except Exception:
+                            continue
+                        etype = evt.get("type")
+                        if etype == "message_start":
+                            u = (evt.get("message") or {}).get("usage") or {}
+                            usage["prompt_tokens"] = (
+                                int(u.get("input_tokens") or 0)
+                                + int(u.get("cache_read_input_tokens") or 0)
+                                + int(u.get("cache_creation_input_tokens") or 0)
+                            )
+                        elif etype == "content_block_start":
+                            idx = int(evt.get("index", 0))
+                            blk = evt.get("content_block") or {}
+                            btype = blk.get("type")
+                            if btype == "tool_use":
+                                blocks[idx] = {
+                                    "type": "tool_use",
+                                    "id": blk.get("id") or f"toolu_{idx}",
+                                    "name": blk.get("name") or "",
+                                    "arguments": "",
+                                }
+                            elif btype == "thinking":
+                                blocks[idx] = {
+                                    "type": "thinking",
+                                    "thinking": str(blk.get("thinking") or ""),
+                                    "signature": str(blk.get("signature") or ""),
+                                }
+                                saw_reasoning = True
+                            elif btype == "redacted_thinking":
+                                blocks[idx] = {
+                                    "type": "redacted_thinking",
+                                    "data": str(blk.get("data") or ""),
+                                }
+                                saw_reasoning = True
+                            else:
+                                blocks[idx] = {"type": "text"}
+                        elif etype == "content_block_delta":
+                            idx = int(evt.get("index", 0))
+                            delta = evt.get("delta") or {}
+                            dtype = delta.get("type")
+                            if dtype == "text_delta" and delta.get("text"):
+                                piece = str(delta["text"])
+                                text_parts.append(piece)
+                                yield {"type": "text_delta", "text": piece}
+                            elif dtype == "thinking_delta":
+                                t_piece = str(delta.get("thinking") or "")
+                                if idx in blocks and blocks[idx].get("type") == "thinking":
+                                    blocks[idx]["thinking"] += t_piece
+                                if t_piece:
+                                    saw_reasoning = True
+                            elif dtype == "signature_delta":
+                                sig = str(delta.get("signature") or "")
+                                if idx in blocks and blocks[idx].get("type") == "thinking":
+                                    blocks[idx]["signature"] += sig
+                            elif dtype == "input_json_delta" and idx in blocks:
+                                blocks[idx]["arguments"] += str(delta.get("partial_json") or "")
+                        elif etype == "message_delta":
+                            delta = evt.get("delta") or {}
+                            if delta.get("stop_reason"):
+                                finish_reason = str(delta["stop_reason"])
+                            u = evt.get("usage") or {}
+                            if u.get("output_tokens"):
+                                usage["completion_tokens"] = int(u["output_tokens"])
+                        elif etype == "error":
+                            err = evt.get("error") or {}
+                            msg_err = agent_crypto.sanitize_error(err.get("message") or "Anthropic 流式返回错误", api_key)
+                            logger.warning("Anthropic SSE 流内错误 model=%s: %s", model, msg_err)
+                            raise DomainError(msg_err, 502)
 
-                calls = [
-                    {
-                        "id": blk["id"],
-                        "name": blk["name"],
-                        "arguments": _parse_args(blk["arguments"]),
+                    calls = [
+                        {
+                            "id": blk["id"],
+                            "name": blk["name"],
+                            "arguments": _parse_args(blk["arguments"]),
+                        }
+                        for _, blk in sorted(blocks.items())
+                        if blk.get("type") == "tool_use" and blk.get("name")
+                    ]
+                    thinking_blocks: list[dict[str, Any]] = []
+                    reasoning_texts: list[str] = []
+                    for _, blk in sorted(blocks.items()):
+                        btype = blk.get("type")
+                        if btype == "thinking":
+                            tb: dict[str, Any] = {"type": "thinking", "thinking": blk.get("thinking") or ""}
+                            if blk.get("signature"):
+                                tb["signature"] = blk["signature"]
+                            thinking_blocks.append(tb)
+                            if tb["thinking"]:
+                                reasoning_texts.append(tb["thinking"])
+                        elif btype == "redacted_thinking":
+                            thinking_blocks.append({"type": "redacted_thinking", "data": blk.get("data") or ""})
+
+                    usage["total_tokens"] = usage["prompt_tokens"] + usage["completion_tokens"]
+                    yield {
+                        "type": "done",
+                        "text": "".join(text_parts),
+                        "tool_calls": calls,
+                        "usage": usage,
+                        "finish_reason": finish_reason,
+                        "saw_reasoning": saw_reasoning,
+                        "reasoning_content": "".join(reasoning_texts),
+                        "reasoning_details": None,
+                        "thinking_blocks": thinking_blocks,
                     }
-                    for _, blk in sorted(blocks.items())
-                    if blk.get("type") == "tool_use" and blk.get("name")
-                ]
-                usage["total_tokens"] = usage["prompt_tokens"] + usage["completion_tokens"]
-                yield {
-                    "type": "done",
-                    "text": "".join(text_parts),
-                    "tool_calls": calls,
-                    "usage": usage,
-                    "finish_reason": finish_reason,
-                    "saw_reasoning": saw_reasoning,
-                }
+                    return
     except httpx.HTTPError as exc:
         raise DomainError(f"模型流式连接中断：{agent_crypto.sanitize_error(str(exc), api_key)}", 502) from exc
 
@@ -614,6 +775,7 @@ async def complete_text(
     use_proxy: bool = False,
     temperature: float = 0.1,
     max_tokens: int = 2048,
+    reasoning_effort: str = "",
 ) -> dict[str, Any]:
     final: dict[str, Any] = {"text": "", "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}}
     async for event in stream_completion(
@@ -627,6 +789,7 @@ async def complete_text(
         use_proxy=use_proxy,
         temperature=temperature,
         max_tokens=max_tokens,
+        reasoning_effort=reasoning_effort,
     ):
         if event["type"] == "done":
             final = event

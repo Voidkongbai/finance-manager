@@ -45,6 +45,8 @@ TOOL_LABELS = {
 }
 
 _USER_LOCKS: dict[str, asyncio.Lock] = {}
+# 仅在进程内存中暂存单轮未结束 agent-loop 的思考内容（绝不落库），供本轮工具调用循环与中断后重试续传
+_PENDING_TURN_REASONING: dict[str, dict[int, dict[str, Any]]] = {}
 
 
 def _user_lock(user_id: str) -> asyncio.Lock:
@@ -231,7 +233,7 @@ def load_decrypted_config(db_path: str, user_id: str) -> dict[str, Any]:
 
     with db.reading(db_path) as c:
         row = c.execute(
-            "SELECT model,write_mode,context_limit FROM agent_configs WHERE user_id=?",
+            "SELECT model,write_mode,context_limit,reasoning_effort FROM agent_configs WHERE user_id=?",
             (user_id,),
         ).fetchone()
 
@@ -239,10 +241,17 @@ def load_decrypted_config(db_path: str, user_id: str) -> dict[str, Any]:
     if not model_name:
         raise DomainError("请在本地 .env（LLM_MODEL）或设置中指定模型名称", 400)
 
+    default_effort = str(env_cfg.get("reasoning_effort") or "")
+    custom_effort = agent_crypto.normalize_reasoning_effort(
+        str(row["reasoning_effort"] or "") if row else ""
+    )
+    effective_effort = custom_effort or default_effort
+
     return {
         "base_url": str(env_cfg["base_url"]),
         "api_format": str(env_cfg["api_format"]),
         "model": model_name,
+        "reasoning_effort": effective_effort,
         "api_key": str(env_cfg["api_key"]),
         "use_proxy": bool(env_cfg["use_proxy"]),
         "write_mode": str(row["write_mode"]) if (row and row["write_mode"]) else "smart",
@@ -881,6 +890,7 @@ def get_session_delta(
 
 
 def reset_session(db_path: str, user_id: str) -> dict[str, Any]:
+    _PENDING_TURN_REASONING.pop(user_id, None)
     with db.transaction(db_path) as c:
         ts = db.now()
         limit = _user_context_limit(c, user_id)
@@ -1014,6 +1024,13 @@ async def run_chat_stream(
         user_msg_id, user_ts, turn_tool_steps, turn_cards = await run_in_threadpool(_save_or_reuse_user_msg)
         yield {"type": "user_saved", "id": user_msg_id, "created_at": user_ts}
 
+        # 新一轮用户提问立即清空上一轮残留的内存思考缓存；若是同一轮工具中断后重试则沿用内存缓存
+        if retry_last and turn_tool_steps:
+            turn_reasoning_by_msg_id: dict[int, dict[str, Any]] = dict(_PENDING_TURN_REASONING.get(user_id) or {})
+        else:
+            _PENDING_TURN_REASONING.pop(user_id, None)
+            turn_reasoning_by_msg_id = {}
+
         any_mutated = any(c.get("type") == "transaction_recorded" for c in turn_cards)
         final_text = ""
         last_context_tokens = 0
@@ -1046,11 +1063,26 @@ async def run_chat_stream(
                     session, active_msgs, system_prompt, ctx_tokens = await run_in_threadpool(_prepare_prompt_and_msgs)
                     last_context_tokens = ctx_tokens
 
+            # 仅在本轮 agent-loop 内为已执行的中间助手消息回填内存中的思考内容（数据库永不落盘思考过程）
+            if turn_reasoning_by_msg_id:
+                for msg in active_msgs:
+                    if msg.get("role") == "assistant" and msg.get("id") in turn_reasoning_by_msg_id:
+                        cached_reasoning = turn_reasoning_by_msg_id[msg["id"]]
+                        if cached_reasoning.get("reasoning_content"):
+                            msg["reasoning_content"] = cached_reasoning["reasoning_content"]
+                        if cached_reasoning.get("reasoning_details"):
+                            msg["reasoning_details"] = cached_reasoning["reasoning_details"]
+                        if cached_reasoning.get("thinking_blocks"):
+                            msg["thinking_blocks"] = cached_reasoning["thinking_blocks"]
+
             step_text = ""
             step_calls: list[dict[str, Any]] = []
             step_usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
             step_finish_reason = "stop"
             step_saw_reasoning = False
+            step_reasoning_content = ""
+            step_reasoning_details: list[Any] | None = None
+            step_thinking_blocks: list[dict[str, Any]] = []
 
             async for evt in agent_llm.stream_completion(
                 base_url=cfg["base_url"],
@@ -1061,6 +1093,7 @@ async def run_chat_stream(
                 tools=agent_tools.active_tool_schemas(),
                 api_format=cfg["api_format"],
                 use_proxy=cfg["use_proxy"],
+                reasoning_effort=cfg["reasoning_effort"],
             ):
                 if evt["type"] == "text_delta":
                     step_text += evt["text"]
@@ -1071,6 +1104,9 @@ async def run_chat_stream(
                     step_usage = evt.get("usage") or step_usage
                     step_finish_reason = str(evt.get("finish_reason") or "stop")
                     step_saw_reasoning = bool(evt.get("saw_reasoning"))
+                    step_reasoning_content = str(evt.get("reasoning_content") or "")
+                    step_reasoning_details = evt.get("reasoning_details")
+                    step_thinking_blocks = list(evt.get("thinking_blocks") or [])
 
             reported_total = int(step_usage.get("total_tokens") or 0)
             if reported_total > 0:
@@ -1084,10 +1120,10 @@ async def run_chat_stream(
                 await run_in_threadpool(_update_usage)
 
             if step_calls:
-                # 保存带 tool_calls 的 assistant 中间消息
+                # 保存带 tool_calls 的 assistant 中间消息（不落盘思考内容）
                 def _save_assistant_calls():
                     with db.transaction(db_path) as c:
-                        c.execute(
+                        cur = c.execute(
                             "INSERT INTO agent_messages(user_id,role,content,tool_calls_json,token_estimate,compacted,created_at) "
                             "VALUES(?,?,?,?,?,0,?)",
                             (
@@ -1099,7 +1135,15 @@ async def run_chat_stream(
                                 db.now(),
                             ),
                         )
-                await run_in_threadpool(_save_assistant_calls)
+                        return int(cur.lastrowid)
+                asst_step_id = await run_in_threadpool(_save_assistant_calls)
+                if step_reasoning_content or step_reasoning_details or step_thinking_blocks:
+                    turn_reasoning_by_msg_id[asst_step_id] = {
+                        "reasoning_content": step_reasoning_content,
+                        "reasoning_details": step_reasoning_details,
+                        "thinking_blocks": step_thinking_blocks,
+                    }
+                    _PENDING_TURN_REASONING[user_id] = dict(turn_reasoning_by_msg_id)
                 if step_text.strip():
                     yield {"type": "text_delta", "text": "\n\n"}
 
@@ -1199,6 +1243,7 @@ async def run_chat_stream(
                     return msg_id, ts, hydrated_cards
 
             asst_id, asst_ts, saved_cards = await run_in_threadpool(_save_final)
+            _PENDING_TURN_REASONING.pop(user_id, None)
             yield {
                 "type": "done",
                 "message": {
@@ -1235,6 +1280,7 @@ async def run_chat_stream(
                 return cur.lastrowid, ts
 
         asst_id, asst_ts = await run_in_threadpool(_save_limit_msg)
+        _PENDING_TURN_REASONING.pop(user_id, None)
         yield {"type": "text_delta", "text": fallback_msg}
         yield {
             "type": "done",

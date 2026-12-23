@@ -1,23 +1,26 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   agent,
   cancelPendingAction,
   compactConversation,
   confirmPendingAction,
+  formatReasoningEffort,
   formatTokenCount,
   loadAgent,
   loadOlderMessages,
   openAgentSettings,
   retryLastMessage,
   sendMessage,
+  setReasoningEffort,
   stopStream,
   undoRecordedTransaction,
 } from '../composables/agent'
+import { readable } from '../api/client'
 import { auth } from '../composables/auth'
 import { currentBook } from '../composables/ledger'
-import type { AgentImage, PendingActionCard } from '../types/agent'
+import type { AgentImage, PendingActionCard, ReasoningEffort } from '../types/agent'
 import { MAX_AGENT_IMAGES, imageDataUrl, prepareAgentImage } from '../utils/agent-images'
 import AlertMessage from './AlertMessage.vue'
 import MarkdownBlocks from './MarkdownBlocks.vue'
@@ -42,6 +45,9 @@ const listRef = ref<HTMLDivElement>()
 const inputRef = ref<HTMLTextAreaElement>()
 const fileInputRef = ref<HTMLInputElement>()
 const previewDialogRef = ref<HTMLDialogElement>()
+const effortMenuRef = ref<HTMLDivElement>()
+const effortMenuOpen = ref(false)
+const effortSaving = ref(false)
 
 const starterPrompts = [
   { label: '极简速记', text: '零钱通水果3元' },
@@ -61,6 +67,54 @@ const contextRatio = computed(() =>
   Math.min(100, Math.round((agent.contextTokens / Math.max(1, agent.contextLimit)) * 100)),
 )
 const activeBookName = computed(() => currentBook()?.name || '')
+const effectiveEffort = computed<ReasoningEffort>(() => agent.config?.reasoning_effort || '')
+const effortOverride = computed<ReasoningEffort>(
+  () => agent.config?.reasoning_effort_override || '',
+)
+const defaultEffort = computed<ReasoningEffort>(() => agent.config?.default_reasoning_effort || '')
+const effortButtonLabel = computed(() => `思考：${formatReasoningEffort(effectiveEffort.value)}`)
+const effortButtonTitle = computed(() => {
+  const effectiveLabel = formatReasoningEffort(effectiveEffort.value)
+  if (effortOverride.value) {
+    return `模型思考强度：${effectiveLabel}（已手动指定）`
+  }
+  if (defaultEffort.value) {
+    return `模型思考强度：${effectiveLabel}（跟随 .env 默认）`
+  }
+  return '模型思考强度：跟随默认（.env 未指定时由模型决定）'
+})
+const effortOptions = computed<
+  Array<{ value: ReasoningEffort; label: string; badge?: string; desc: string }>
+>(() => [
+  {
+    value: '',
+    label: '跟随 .env 默认',
+    badge: defaultEffort.value ? `当前：${formatReasoningEffort(defaultEffort.value)}` : '模型默认',
+    desc: defaultEffort.value
+      ? `自动沿用本地 .env 配置（${defaultEffort.value}）`
+      : '不传思考强度参数，由上游模型自行决定',
+  },
+  {
+    value: 'none',
+    label: '关闭思考',
+    desc: '跳过深度思考，适合简单口语速记、响应最快',
+  },
+  {
+    value: 'low',
+    label: '低强度',
+    desc: '轻量思考，兼顾响应速度与记账准确性',
+  },
+  {
+    value: 'medium',
+    label: '中强度',
+    desc: '均衡推理，适合常规对账与收支分析',
+  },
+  {
+    value: 'high',
+    label: '高强度',
+    desc: '深度思考，适合复杂消费诊断与长期规划',
+  },
+])
 const hasUnansweredTail = computed(() => {
   if (agent.streaming || !agent.messages.length) return false
   return agent.messages[agent.messages.length - 1].role === 'user'
@@ -103,8 +157,47 @@ function jumpToBottom() {
   }
 }
 
+function onOutsideEffortClick(event: PointerEvent) {
+  if (!effortMenuOpen.value) return
+  const target = event.target as Node | null
+  if (target && effortMenuRef.value?.contains(target)) return
+  effortMenuOpen.value = false
+}
+
+function onEffortKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape' && effortMenuOpen.value) {
+    effortMenuOpen.value = false
+  }
+}
+
+function toggleEffortMenu() {
+  if (!agent.config || agent.streaming || effortSaving.value) return
+  effortMenuOpen.value = !effortMenuOpen.value
+}
+
+async function selectEffort(value: ReasoningEffort) {
+  effortMenuOpen.value = false
+  if (!agent.config || effortSaving.value || value === effortOverride.value) return
+  effortSaving.value = true
+  agent.error = ''
+  try {
+    await setReasoningEffort(value)
+  } catch (e) {
+    agent.error = readable(e)
+  } finally {
+    effortSaving.value = false
+  }
+}
+
 onMounted(() => {
+  document.addEventListener('pointerdown', onOutsideEffortClick)
+  document.addEventListener('keydown', onEffortKeydown)
   void loadAgent().then(() => scrollBottom(true))
+})
+
+onBeforeUnmount(() => {
+  document.removeEventListener('pointerdown', onOutsideEffortClick)
+  document.removeEventListener('keydown', onEffortKeydown)
 })
 
 watch(
@@ -697,9 +790,90 @@ function displayPendingTitle(card: PendingActionCard): string {
 
     <form class="agent-composer" @submit.prevent="submit">
       <div class="agent-composer-meta">
-        <span v-if="activeBookName" class="hint">当前账本：{{ activeBookName }}</span>
-        <span v-else class="hint">未选账本（可跨账本查询或让助手新建账本）</span>
-        <span v-if="agent.statusText" class="agent-live-status">{{ agent.statusText }}</span>
+        <div class="agent-composer-meta-left">
+          <span v-if="activeBookName" class="hint">当前账本：{{ activeBookName }}</span>
+          <span v-else class="hint">未选账本（可跨账本查询或让助手新建账本）</span>
+          <span v-if="agent.statusText" class="agent-live-status">{{ agent.statusText }}</span>
+        </div>
+        <div ref="effortMenuRef" class="agent-effort-picker">
+          <button
+            type="button"
+            class="agent-effort-btn"
+            :class="{
+              active: Boolean(effectiveEffort && effectiveEffort !== 'none'),
+              custom: Boolean(effortOverride),
+            }"
+            :disabled="!agent.config || agent.streaming || effortSaving"
+            :aria-expanded="effortMenuOpen"
+            aria-haspopup="menu"
+            :title="effortButtonTitle"
+            @click="toggleEffortMenu"
+          >
+            <svg
+              viewBox="0 0 24 24"
+              width="13"
+              height="13"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path
+                d="M12 3a6 6 0 0 0-4 10.5c.6.6 1 1.4 1 2.2V17h6v-1.3c0-.8.4-1.6 1-2.2A6 6 0 0 0 12 3Z"
+              />
+              <path d="M9.5 20h5" />
+            </svg>
+            <span>{{ effortSaving ? '保存中…' : effortButtonLabel }}</span>
+            <svg
+              class="agent-effort-caret"
+              :class="{ open: effortMenuOpen }"
+              viewBox="0 0 24 24"
+              width="12"
+              height="12"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2.2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="m6 9 6 6 6-6" />
+            </svg>
+          </button>
+          <div
+            v-if="effortMenuOpen"
+            class="agent-effort-menu"
+            role="menu"
+            aria-label="选择模型思考强度"
+          >
+            <button
+              v-for="opt in effortOptions"
+              :key="opt.value || 'default'"
+              type="button"
+              role="menuitemradio"
+              class="agent-effort-option"
+              :class="{ selected: effortOverride === opt.value }"
+              :aria-checked="effortOverride === opt.value"
+              @click="selectEffort(opt.value)"
+            >
+              <span class="agent-effort-opt-head">
+                <span class="agent-effort-opt-main">
+                  <strong>{{ opt.label }}</strong>
+                  <span v-if="opt.badge" class="agent-effort-opt-badge">{{ opt.badge }}</span>
+                </span>
+                <span
+                  v-if="effortOverride === opt.value"
+                  class="agent-effort-check"
+                  aria-hidden="true"
+                  >✓</span
+                >
+              </span>
+              <span class="agent-effort-opt-desc">{{ opt.desc }}</span>
+            </button>
+          </div>
+        </div>
       </div>
       <p v-if="imageError" class="agent-upload-error" role="alert">{{ imageError }}</p>
       <div v-if="pendingImages.length" class="agent-upload-strip" aria-label="待发送图片预览">

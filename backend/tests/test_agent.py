@@ -18,6 +18,7 @@ def _isolate_env(tmp_path, monkeypatch):
         "LLM_BASE_URL",
         "LLM_API_KEY",
         "LLM_MODEL",
+        "LLM_REASONING_EFFORT",
         "LLM_API_FORMAT",
         "LLM_USE_PROXY",
         "ALLOW_LOCAL_LLM",
@@ -1445,3 +1446,375 @@ def test_bootstrap_and_agent_session_delta_sync(tmp_path):
         ).json()
         assert fallback_reset["mode"] == "full"
         assert fallback_reset["messages"] == []
+
+
+def test_reasoning_effort_env_default_and_user_override(tmp_path):
+    path, client = _make_client(tmp_path)
+    with client:
+        data = _seed_user_ledger(path, client, "effort_user")
+        h = data["headers"]
+        _write_env(
+            tmp_path,
+            [
+                "LLM_BASE_URL=https://api.deepseek.com/v1",
+                "LLM_API_KEY=sk-effort-12345678",
+                "LLM_MODEL=deepseek-reasoner",
+                "LLM_REASONING_EFFORT=low",
+            ],
+        )
+
+        # 1. 默认走 .env 配置
+        cfg0 = client.get("/api/agent/config").json()
+        assert cfg0["reasoning_effort"] == "low"
+        assert cfg0["default_reasoning_effort"] == "low"
+        assert cfg0["reasoning_effort_override"] == ""
+
+        # 2. 用户手动覆盖为 high
+        cfg1 = client.put(
+            "/api/agent/config",
+            json={"model": "", "write_mode": "smart", "context_limit": 200000, "reasoning_effort": "high"},
+            headers=h,
+        )
+        assert cfg1.status_code == 200
+        j1 = cfg1.json()
+        assert j1["reasoning_effort"] == "high"
+        assert j1["reasoning_effort_override"] == "high"
+        assert j1["default_reasoning_effort"] == "low"
+
+        # 3. 省略 reasoning_effort 字段时保留既有覆盖值
+        cfg2 = client.put(
+            "/api/agent/config",
+            json={"model": "", "write_mode": "confirm_all", "context_limit": 128000},
+            headers=h,
+        )
+        assert cfg2.status_code == 200
+        assert cfg2.json()["reasoning_effort"] == "high"
+        assert cfg2.json()["reasoning_effort_override"] == "high"
+
+        # 4. 清空覆盖后重新跟随 .env，且实时响应 .env 变动
+        cfg3 = client.put(
+            "/api/agent/config",
+            json={"model": "", "write_mode": "smart", "context_limit": 200000, "reasoning_effort": ""},
+            headers=h,
+        )
+        assert cfg3.status_code == 200
+        assert cfg3.json()["reasoning_effort"] == "low"
+        assert cfg3.json()["reasoning_effort_override"] == ""
+
+        _write_env(
+            tmp_path,
+            [
+                "LLM_BASE_URL=https://api.deepseek.com/v1",
+                "LLM_API_KEY=sk-effort-12345678",
+                "LLM_MODEL=deepseek-reasoner",
+                "LLM_REASONING_EFFORT=medium",
+            ],
+        )
+        cfg4 = client.get("/api/agent/config").json()
+        assert cfg4["reasoning_effort"] == "medium"
+        assert cfg4["default_reasoning_effort"] == "medium"
+
+        # 5. 非法强度被 422 拒绝
+        bad = client.put(
+            "/api/agent/config",
+            json={"model": "", "write_mode": "smart", "context_limit": 200000, "reasoning_effort": "ultra"},
+            headers=h,
+        )
+        assert bad.status_code == 422
+
+
+def test_agent_loop_passes_reasoning_effort_and_keeps_reasoning_in_memory_only(tmp_path, monkeypatch):
+    path, client = _make_client(tmp_path)
+    with client:
+        data = _seed_user_ledger(path, client, "loop_reason_user")
+        h = data["headers"]
+        lid = data["ledger"]["id"]
+        _write_env(
+            tmp_path,
+            [
+                "LLM_BASE_URL=https://api.deepseek.com/v1",
+                "LLM_API_KEY=sk-loop-12345678",
+                "LLM_MODEL=deepseek-reasoner",
+                "LLM_REASONING_EFFORT=low",
+            ],
+        )
+
+        captured_calls: list[dict] = []
+
+        async def _fake_stream_completion(**kwargs):
+            # 深拷贝当前传入的 messages 快照，验证每步循环是否带上本轮思考内容
+            captured_calls.append({
+                "reasoning_effort": kwargs.get("reasoning_effort"),
+                "messages": json.loads(json.dumps(kwargs["messages"], ensure_ascii=False)),
+            })
+            step = len(captured_calls)
+            if step == 1:
+                yield {
+                    "type": "done",
+                    "text": "",
+                    "tool_calls": [{"id": "call_step1", "name": "get_workspace_context", "arguments": {}}],
+                    "usage": {"prompt_tokens": 100, "completion_tokens": 30, "total_tokens": 130},
+                    "finish_reason": "tool_calls",
+                    "saw_reasoning": True,
+                    "reasoning_content": "【秘密思考1】先查账本和账户结构",
+                    "reasoning_details": None,
+                    "thinking_blocks": [
+                        {"type": "thinking", "thinking": "【秘密思考1】先查账本和账户结构", "signature": "sig-step-1"}
+                    ],
+                }
+            elif step == 2:
+                yield {
+                    "type": "done",
+                    "text": "",
+                    "tool_calls": [{"id": "call_step2", "name": "search_transactions", "arguments": {"ledger_id": lid}}],
+                    "usage": {"prompt_tokens": 200, "completion_tokens": 40, "total_tokens": 240},
+                    "finish_reason": "tool_calls",
+                    "saw_reasoning": True,
+                    "reasoning_content": "【秘密思考2】再查一下近期流水",
+                    "reasoning_details": None,
+                    "thinking_blocks": [
+                        {"type": "thinking", "thinking": "【秘密思考2】再查一下近期流水", "signature": "sig-step-2"}
+                    ],
+                }
+            elif step == 3:
+                yield {"type": "text_delta", "text": "已查完账本，当前暂无异常支出。"}
+                yield {
+                    "type": "done",
+                    "text": "已查完账本，当前暂无异常支出。",
+                    "tool_calls": [],
+                    "usage": {"prompt_tokens": 300, "completion_tokens": 50, "total_tokens": 350},
+                    "finish_reason": "stop",
+                    "saw_reasoning": True,
+                    "reasoning_content": "【秘密思考3】汇总结果给用户",
+                    "reasoning_details": None,
+                    "thinking_blocks": [],
+                }
+            else:
+                yield {"type": "text_delta", "text": "第二轮回复完成。"}
+                yield {
+                    "type": "done",
+                    "text": "第二轮回复完成。",
+                    "tool_calls": [],
+                    "usage": {"prompt_tokens": 350, "completion_tokens": 20, "total_tokens": 370},
+                    "finish_reason": "stop",
+                    "saw_reasoning": False,
+                    "reasoning_content": "",
+                    "reasoning_details": None,
+                    "thinking_blocks": [],
+                }
+
+        monkeypatch.setattr(agent_llm, "stream_completion", _fake_stream_completion)
+
+        # 第一轮对话：触发 3 次 LLM 调用（2 次工具 + 1 次最终回复）
+        res1 = client.post(
+            "/api/agent/chat",
+            json={"message": "帮我看下账本和流水", "active_ledger_id": lid},
+            headers=h,
+        )
+        assert res1.status_code == 200
+        assert "已查完账本" in res1.text
+        assert len(captured_calls) == 3
+        assert all(c["reasoning_effort"] == "low" for c in captured_calls)
+
+        # 第 2 步循环必须带上第 1 步助手消息的思考内容与 thinking_blocks
+        step2_assts = [m for m in captured_calls[1]["messages"] if m["role"] == "assistant"]
+        assert len(step2_assts) == 1
+        assert step2_assts[0]["reasoning_content"] == "【秘密思考1】先查账本和账户结构"
+        assert step2_assts[0]["thinking_blocks"][0]["signature"] == "sig-step-1"
+
+        # 第 3 步循环必须同时带上第 1 步与第 2 步的思考内容
+        step3_assts = [m for m in captured_calls[2]["messages"] if m["role"] == "assistant"]
+        assert len(step3_assts) == 2
+        assert step3_assts[0]["reasoning_content"] == "【秘密思考1】先查账本和账户结构"
+        assert step3_assts[1]["reasoning_content"] == "【秘密思考2】再查一下近期流水"
+        assert step3_assts[1]["thinking_blocks"][0]["signature"] == "sig-step-2"
+
+        # 数据库中绝不保存任何思考内容或签名
+        with db.reading(path) as c:
+            rows = [dict(r) for r in c.execute("SELECT * FROM agent_messages WHERE user_id=?", (data["user_id"],))]
+        dumped_db = json.dumps(rows, ensure_ascii=False)
+        assert "秘密思考1" not in dumped_db
+        assert "秘密思考2" not in dumped_db
+        assert "秘密思考3" not in dumped_db
+        assert "sig-step-1" not in dumped_db
+        assert "sig-step-2" not in dumped_db
+
+        # 第二轮新提问：不再携带第一轮的思考内容
+        res2 = client.post(
+            "/api/agent/chat",
+            json={"message": "谢谢，再确认一下", "active_ledger_id": lid},
+            headers=h,
+        )
+        assert res2.status_code == 200
+        assert len(captured_calls) == 4
+        turn2_assts = [m for m in captured_calls[3]["messages"] if m["role"] == "assistant"]
+        assert all("reasoning_content" not in m and "thinking_blocks" not in m for m in turn2_assts)
+
+
+def test_llm_reasoning_effort_openai_and_anthropic_wire_and_fallback(monkeypatch):
+    import asyncio
+    import httpx
+
+    # 1. OpenAI 协议：透传 reasoning_effort + 解析流式 reasoning_content + 回填助手消息 + 400 降级回退
+    sent_openai_bodies: list[dict] = []
+
+    def _openai_handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        sent_openai_bodies.append(body)
+        if len(sent_openai_bodies) == 1:
+            return httpx.Response(
+                400,
+                json={"error": {"message": "temperature is not supported with reasoning_effort"}},
+            )
+        sse = (
+            'data: {"choices":[{"delta":{"reasoning_content":"先算一下"}}]}\n\n'
+            'data: {"choices":[{"delta":{"reasoning_content":"余额。","content":"好的"}}]}\n\n'
+            'data: {"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}\n\n'
+            "data: [DONE]\n\n"
+        )
+        return httpx.Response(200, text=sse, headers={"content-type": "text/event-stream"})
+
+    monkeypatch.setattr(
+        agent_llm,
+        "_http_client",
+        lambda use_proxy: httpx.AsyncClient(transport=httpx.MockTransport(_openai_handler)),
+    )
+    monkeypatch.setattr(
+        agent_crypto,
+        "validate_provider_url",
+        lambda url, **kw: (url.rstrip("/"), url.rstrip("/")),
+    )
+
+    async def _run_openai():
+        events = []
+        async for evt in agent_llm.stream_completion(
+            base_url="https://api.example.com/v1",
+            api_key="sk-test-1234",
+            model="deepseek-reasoner",
+            system_prompt="sys",
+            messages=[
+                {"role": "user", "content": "查账"},
+                {
+                    "role": "assistant",
+                    "content": "",
+                    "reasoning_content": "上一步思考",
+                    "tool_calls": [{"id": "c1", "name": "t1", "arguments": {}}],
+                },
+                {"role": "tool", "tool_call_id": "c1", "content": "{}"},
+            ],
+            api_format="openai",
+            reasoning_effort="low",
+        ):
+            events.append(evt)
+        return events
+
+    oa_events = asyncio.run(_run_openai())
+    assert len(sent_openai_bodies) == 2
+    assert sent_openai_bodies[0]["reasoning_effort"] == "low"
+    assert "temperature" in sent_openai_bodies[0]
+    assert sent_openai_bodies[1]["reasoning_effort"] == "low"
+    assert "temperature" not in sent_openai_bodies[1]
+    assert sent_openai_bodies[1]["messages"][2]["reasoning_content"] == "上一步思考"
+    oa_done = [e for e in oa_events if e["type"] == "done"][0]
+    assert oa_done["reasoning_content"] == "先算一下余额。"
+    assert oa_done["text"] == "好的"
+
+    # 1b. 非推理 OpenAI 模型拒绝 reasoning_effort 时自动回退
+    fallback_bodies: list[dict] = []
+
+    def _openai_reject_effort(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        fallback_bodies.append(body)
+        if "reasoning_effort" in body:
+            return httpx.Response(400, json={"error": {"message": "Unsupported parameter: reasoning_effort"}})
+        sse = 'data: {"choices":[{"delta":{"content":"普通回答"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'
+        return httpx.Response(200, text=sse, headers={"content-type": "text/event-stream"})
+
+    monkeypatch.setattr(
+        agent_llm,
+        "_http_client",
+        lambda use_proxy: httpx.AsyncClient(transport=httpx.MockTransport(_openai_reject_effort)),
+    )
+    res_fb = asyncio.run(
+        agent_llm.complete_text(
+            base_url="https://api.example.com/v1",
+            api_key="sk-test-1234",
+            model="gpt-4o-mini",
+            system_prompt="sys",
+            messages=[{"role": "user", "content": "hi"}],
+            api_format="openai",
+            reasoning_effort="low",
+        )
+    )
+    assert len(fallback_bodies) == 2
+    assert fallback_bodies[0]["reasoning_effort"] == "low"
+    assert "reasoning_effort" not in fallback_bodies[1]
+    assert res_fb["text"] == "普通回答"
+
+    # 2. Anthropic 协议：优先 adaptive + output_config.effort，400 回退到 budget_tokens，解析 thinking + signature 并原样回传
+    sent_anth_bodies: list[dict] = []
+
+    def _anth_handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        sent_anth_bodies.append(body)
+        if len(sent_anth_bodies) == 1:
+            return httpx.Response(
+                400,
+                json={"error": {"message": "output_config: Extra inputs are not permitted"}},
+            )
+        sse = (
+            'data: {"type":"message_start","message":{"usage":{"input_tokens":12}}}\n\n'
+            'data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}\n\n'
+            'data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"深度分析中"}}\n\n'
+            'data: {"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"enc-sig-xyz"}}\n\n'
+            'data: {"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}\n\n'
+            'data: {"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"结论如下"}}\n\n'
+            'data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":9}}\n\n'
+        )
+        return httpx.Response(200, text=sse, headers={"content-type": "text/event-stream"})
+
+    monkeypatch.setattr(
+        agent_llm,
+        "_http_client",
+        lambda use_proxy: httpx.AsyncClient(transport=httpx.MockTransport(_anth_handler)),
+    )
+
+    async def _run_anth():
+        events = []
+        async for evt in agent_llm.stream_completion(
+            base_url="https://api.anthropic.com/v1",
+            api_key="sk-ant-test",
+            model="claude-sonnet-4-5",
+            system_prompt="sys",
+            messages=[
+                {"role": "user", "content": "分析"},
+                {
+                    "role": "assistant",
+                    "content": "",
+                    "thinking_blocks": [{"type": "thinking", "thinking": "前置思考", "signature": "prev-sig"}],
+                    "tool_calls": [{"id": "tu_1", "name": "t1", "arguments": {}}],
+                },
+                {"role": "tool", "tool_call_id": "tu_1", "content": "{}"},
+            ],
+            api_format="anthropic",
+            reasoning_effort="high",
+        ):
+            events.append(evt)
+        return events
+
+    anth_events = asyncio.run(_run_anth())
+    assert len(sent_anth_bodies) == 2
+    assert sent_anth_bodies[0]["thinking"] == {"type": "adaptive"}
+    assert sent_anth_bodies[0]["output_config"] == {"effort": "high"}
+    assert "temperature" not in sent_anth_bodies[0]
+    assert sent_anth_bodies[1]["thinking"] == {"type": "enabled", "budget_tokens": 8192}
+    assert "output_config" not in sent_anth_bodies[1]
+    # 历史 assistant 消息首位必须保留 thinking_blocks 且包含原签名
+    asst_blocks = sent_anth_bodies[1]["messages"][1]["content"]
+    assert asst_blocks[0] == {"type": "thinking", "thinking": "前置思考", "signature": "prev-sig"}
+    assert asst_blocks[1]["type"] == "tool_use"
+    anth_done = [e for e in anth_events if e["type"] == "done"][0]
+    assert anth_done["thinking_blocks"] == [
+        {"type": "thinking", "thinking": "深度分析中", "signature": "enc-sig-xyz"}
+    ]
+    assert anth_done["text"] == "结论如下"

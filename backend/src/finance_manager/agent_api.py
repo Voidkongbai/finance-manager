@@ -22,6 +22,7 @@ class AgentConfigIn(Input):
     model: str = Field(default="", max_length=200)
     write_mode: Literal["smart", "confirm_all", "auto_all"] = "smart"
     context_limit: int = Field(default=200000, ge=16000, le=1000000)
+    reasoning_effort: Literal["", "none", "low", "medium", "high"] | None = None
 
 
 class TestConnectionIn(Input):
@@ -78,6 +79,11 @@ def build_public_config(row: dict | None) -> dict:
     default_model = str(env_cfg["model"] or "")
     custom_model = str(row["model"] or "").strip() if row else ""
     effective_model = custom_model or default_model
+    default_effort = str(env_cfg.get("reasoning_effort") or "")
+    custom_effort = agent_crypto.normalize_reasoning_effort(
+        str(row["reasoning_effort"] or "") if (row and "reasoning_effort" in row) else ""
+    )
+    effective_effort = custom_effort or default_effort
     use_proxy = bool(env_cfg["use_proxy"])
     return {
         "configured": bool(env_cfg["available"] and effective_model),
@@ -87,6 +93,9 @@ def build_public_config(row: dict | None) -> dict:
         "api_format": str(env_cfg["api_format"] or "auto"),
         "model": effective_model,
         "default_model": default_model,
+        "reasoning_effort": effective_effort,
+        "reasoning_effort_override": custom_effort,
+        "default_reasoning_effort": default_effort,
         "has_key": bool(env_cfg["has_key"]),
         "key_hint": str(env_cfg["key_hint"] or ""),
         "use_proxy": use_proxy,
@@ -145,11 +154,19 @@ def router(path: str, authorize):
         stored_model = "" if (not requested_model or requested_model == default_model) else requested_model
 
         with db.transaction(path) as c:
+            existing_effort = ""
+            if data.reasoning_effort is None:
+                prev = c.execute(
+                    "SELECT reasoning_effort FROM agent_configs WHERE user_id=?",
+                    (user_id,),
+                ).fetchone()
+                existing_effort = str(prev["reasoning_effort"] or "") if prev else ""
+            stored_effort = existing_effort if data.reasoning_effort is None else data.reasoning_effort
             ts = db.now()
             c.execute(
                 """INSERT INTO agent_configs
-                   (user_id,base_url,api_format,model,key_nonce,key_ciphertext,key_hint,use_proxy,write_mode,context_limit,updated_at)
-                   VALUES(?, '', 'auto', ?, NULL, NULL, '', 0, ?, ?, ?)
+                   (user_id,base_url,api_format,model,key_nonce,key_ciphertext,key_hint,use_proxy,write_mode,context_limit,reasoning_effort,updated_at)
+                   VALUES(?, '', 'auto', ?, NULL, NULL, '', 0, ?, ?, ?, ?)
                    ON CONFLICT(user_id) DO UPDATE SET
                      base_url='',
                      api_format='auto',
@@ -160,12 +177,14 @@ def router(path: str, authorize):
                      use_proxy=0,
                      write_mode=excluded.write_mode,
                      context_limit=excluded.context_limit,
+                     reasoning_effort=excluded.reasoning_effort,
                      updated_at=excluded.updated_at""",
                 (
                     user_id,
                     stored_model,
                     data.write_mode,
                     data.context_limit,
+                    stored_effort,
                     ts,
                 ),
             )

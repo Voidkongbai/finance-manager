@@ -19,6 +19,23 @@ DEFAULT_EXA_MCP_URL = "https://mcp.exa.ai/mcp"
 LOCAL_HOSTNAMES = {"localhost", "localhost.localdomain", "ip6-localhost", "ip6-loopback"}
 BLOCKED_HOST_SUFFIXES = (".local", ".localhost", ".internal", ".home.arpa")
 _VALID_API_FORMATS = {"auto", "openai", "anthropic"}
+VALID_REASONING_EFFORTS = ("none", "low", "medium", "high")
+_REASONING_EFFORT_ALIASES = {
+    "off": "none",
+    "disabled": "none",
+    "disable": "none",
+    "none": "none",
+    "low": "low",
+    "medium": "medium",
+    "high": "high",
+}
+
+
+def normalize_reasoning_effort(raw: str | None) -> str:
+    cleaned = str(raw or "").strip().lower()
+    if not cleaned or cleaned in ("default", "auto"):
+        return ""
+    return _REASONING_EFFORT_ALIASES.get(cleaned, "")
 
 
 def _candidate_env_files() -> list[Path]:
@@ -218,6 +235,7 @@ def load_server_llm_defaults() -> dict[str, object]:
     api_key = _read_setting("LLM_API_KEY", env_map)
     model = _read_setting("LLM_MODEL", env_map)
     shortcut_model = _read_setting("SHORTCUT_LLM_MODEL", env_map)
+    reasoning_effort = normalize_reasoning_effort(_read_setting("LLM_REASONING_EFFORT", env_map))
     raw_fmt = _read_setting("LLM_API_FORMAT", env_map).lower()
     api_format = raw_fmt if raw_fmt in _VALID_API_FORMATS else "auto"
     use_proxy = _as_bool(_read_setting("LLM_USE_PROXY", env_map))
@@ -239,6 +257,7 @@ def load_server_llm_defaults() -> dict[str, object]:
         "key_hint": mask_key(api_key) if api_key else "",
         "model": model,
         "shortcut_model": shortcut_model,
+        "reasoning_effort": reasoning_effort,
         "api_format": api_format,
         "use_proxy": use_proxy,
         "error": url_error,
