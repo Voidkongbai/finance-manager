@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { readable } from '../api/client'
 import { reserve } from '../api/idempotency'
 import {
@@ -14,7 +14,7 @@ import {
 } from '../composables/ledger'
 import { kindNames, type TransactionDetail, type TransactionInput } from '../types'
 import { categoryGlyph } from '../utils/category-icons'
-import { cents, dateKey, money } from '../utils/finance'
+import { cents, dateKey, money, timeKey } from '../utils/finance'
 import AccountSelect from './AccountSelect.vue'
 import AlertMessage from './AlertMessage.vue'
 import ModalPanel from './ModalPanel.vue'
@@ -28,6 +28,7 @@ const error = ref('')
 const notice = ref('')
 const date = ref('')
 const occurredTime = ref('')
+const refundTimeTouched = ref(false)
 const amount = ref('')
 const memo = ref('')
 const category = ref('')
@@ -89,6 +90,8 @@ function changeMode(value: typeof mode.value) {
   if (value === 'refund') {
     const today = dateKey()
     date.value = today < row.value.date ? row.value.date : today
+    refundTimeTouched.value = false
+    occurredTime.value = date.value === today ? timeKey() : ''
     amount.value = row.value.refundable_amount ?? ''
     refundAccount.value = accountById(originalAccount.value ?? null)?.shared_account_id ?? ''
     memo.value = ''
@@ -98,6 +101,11 @@ function changeMode(value: typeof mode.value) {
     confirmed.value = false
   }
 }
+
+watch(date, (next) => {
+  if (mode.value !== 'refund' || refundTimeTouched.value) return
+  occurredTime.value = next === dateKey() ? timeKey() : ''
+})
 
 async function saveEdit() {
   if (!row.value) return
@@ -128,6 +136,7 @@ async function saveRefund() {
     memo: memo.value,
     refund_of_id: row.value.id,
   }
+  if (occurredTime.value) payload.occurred_time = occurredTime.value
   if (refundAccount.value) {
     if (refundIsOutflow.value) payload.source_account_id = refundAccount.value
     else payload.destination_account_id = refundAccount.value
@@ -316,6 +325,13 @@ async function save(action: Parameters<typeof mutate>[0]) {
             >退款日期<input v-model="date" name="date" type="date" :min="row.date" required
           /></label>
           <label
+            >退款时间（选填）<input
+              v-model="occurredTime"
+              name="occurred_time"
+              type="time"
+              @input="refundTimeTouched = true"
+          /></label>
+          <label
             >退款金额<input
               v-model="amount"
               name="amount"
@@ -326,7 +342,7 @@ async function save(action: Parameters<typeof mutate>[0]) {
             />
             <small>截至当前可退 {{ money(row.refundable_amount ?? '0') }}</small>
           </label>
-          <label class="wide">
+          <label>
             {{ refundIsOutflow ? '退款付款账户（选填）' : '退款收款账户（选填）' }}
             <AccountSelect
               v-model="refundAccount"

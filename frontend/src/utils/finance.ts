@@ -7,6 +7,13 @@ export function dateKey(date = new Date()) {
   ].join('-')
 }
 
+export function timeKey(date = new Date()) {
+  return [
+    String(date.getHours()).padStart(2, '0'),
+    String(date.getMinutes()).padStart(2, '0'),
+  ].join(':')
+}
+
 export function validDateKey(value: unknown): value is string {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith('0000'))
     return false

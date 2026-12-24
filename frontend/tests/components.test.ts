@@ -96,11 +96,35 @@ it.each([false, true])('普通记账可留空账户，转账和还款仍必填�
     expect(call?.[0]).toBe('/api/ledgers/record-book/transactions')
     const payload = JSON.parse(String(call?.[1].body))
     expect(payload).toMatchObject({ amount: '12.34', category_id: 'food', kind: 'expense' })
+    expect(payload.occurred_time).toMatch(/^\d{2}:\d{2}$/)
     expect(payload).not.toHaveProperty('source_account_id')
     expect(payload).not.toHaveProperty('destination_account_id')
   } finally {
     view.unmount()
     vi.unstubAllGlobals()
+  }
+})
+
+it('手动补记历史日期时发生时间默认留空，切回今日自动填充当前分钟', async () => {
+  Object.assign(ledger, {
+    id: 'record-book',
+    accounts: [],
+    categories: [{ id: 'food', external_key: 'food', name: '餐饮', kind: 'expense', icon: 'food' }],
+    loading: false,
+    writing: false,
+  })
+  const view = mount(TransactionForm, {
+    props: { initialDate: '2025-01-01' },
+    global: { stubs: ['RouterLink'] },
+  })
+  try {
+    const timeInput = view.get<HTMLInputElement>('input[name=occurred_time]')
+    expect(timeInput.element.value).toBe('')
+    await timeInput.setValue('09:15')
+    await view.get('input[name=date]').setValue('2025-01-02')
+    expect(timeInput.element.value).toBe('09:15')
+  } finally {
+    view.unmount()
   }
 })
 

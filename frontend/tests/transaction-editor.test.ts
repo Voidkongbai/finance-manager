@@ -133,10 +133,14 @@ it.each(['income', 'expense'] as const)('从原流水编辑并退款（%s）', a
       .trigger('click')
     const form = view.get('#refund-form')
     expect(form.text()).toContain(direction)
+    expect(form.get<HTMLInputElement>('[name=occurred_time]').element.value).toMatch(
+      /^\d{2}:\d{2}$/,
+    )
     expect(form.get<HTMLInputElement>('[name=amount]').element.value).toBe('22.00')
     expect(form.get<HTMLSelectElement>(`[name=${movementField}]`).element.value).toBe(
       account.shared_account_id,
     )
+    await form.get('[name=occurred_time]').setValue('19:46')
     await form.get('[name=amount]').setValue('3.25')
     await form.trigger('submit')
     await flushPromises()
@@ -153,6 +157,7 @@ it.each(['income', 'expense'] as const)('从原流水编辑并退款（%s）', a
       refund_of_id: 'existing',
       [movementField]: account.shared_account_id,
       amount: '3.25',
+      occurred_time: '19:46',
     })
     expect(
       view

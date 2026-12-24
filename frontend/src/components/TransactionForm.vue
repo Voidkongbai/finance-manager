@@ -12,7 +12,7 @@ import { reserve } from '../api/idempotency'
 import { readable } from '../api/client'
 import { kindNames, type Kind, type Transaction, type TransactionInput } from '../types'
 import { categoryGlyph } from '../utils/category-icons'
-import { dateKey } from '../utils/finance'
+import { dateKey, timeKey } from '../utils/finance'
 import AlertMessage from './AlertMessage.vue'
 import AccountSelect from './AccountSelect.vue'
 const props = defineProps<{
@@ -21,9 +21,11 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ saved: []; finish: [] }>()
 const kinds = (Object.entries(kindNames) as [Kind, string][]).filter(([kind]) => kind !== 'refund')
+const initialDay = props.initialDate ?? dateKey()
 const kind = ref<Kind>('expense'),
-  date = ref(props.initialDate ?? dateKey()),
-  occurredTime = ref(''),
+  date = ref(initialDay),
+  occurredTime = ref(initialDay === dateKey() ? timeKey() : ''),
+  timeTouched = ref(false),
   amount = ref(''),
   source = ref(''),
   destination = ref(''),
@@ -48,9 +50,17 @@ watch(kind, (next) => {
 watch(
   () => props.initialDate,
   (next) => {
-    if (next) date.value = next
+    if (next) {
+      date.value = next
+      timeTouched.value = false
+      occurredTime.value = next === dateKey() ? timeKey() : ''
+    }
   },
 )
+watch(date, (next) => {
+  if (timeTouched.value) return
+  occurredTime.value = next === dateKey() ? timeKey() : ''
+})
 const availableCategories = computed(() =>
   ledger.categories.filter((item) => item.kind === kind.value),
 )
@@ -92,7 +102,8 @@ async function submit(event: Event) {
       )
       pending.confirm()
       amount.value = ''
-      occurredTime.value = ''
+      timeTouched.value = false
+      occurredTime.value = date.value === dateKey() ? timeKey() : ''
       memo.value = ''
       await refresh()
       notice.value = result.created
@@ -141,7 +152,11 @@ async function submit(event: Event) {
           </select></label
         ><label>发生日期<input v-model="date" name="date" type="date" required /></label
         ><label
-          >发生时间（选填）<input v-model="occurredTime" name="occurred_time" type="time" /></label
+          >发生时间（选填）<input
+            v-model="occurredTime"
+            name="occurred_time"
+            type="time"
+            @input="timeTouched = true" /></label
         ><label :class="{ 'record-amount wide': quick }"
           >金额 {{ currentBook()?.currency
           }}<input
